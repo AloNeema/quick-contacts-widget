@@ -44,7 +44,7 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
   update: { state: "idle", currentVersion: "", hasToken: false },
   sf: { configured: false, signedIn: false },
   clients: { items: [], newCount: 0, hiddenCount: 0, scanning: false },
-  todos: { items: [], openCount: 0, signedIn: false, fetching: false },
+  todos: { items: [], openCount: 0, dismissedCount: 0, signedIn: false, fetching: false },
   toast: null,
   hydrate: async () => {
     const state = await window.contacts.getState();

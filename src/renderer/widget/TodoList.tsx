@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AtSign, Check, ChevronDown, ExternalLink, Loader2, Mail, Phone, RefreshCw, Reply, Send } from "lucide-react";
+import { AtSign, Check, CheckCheck, ChevronDown, ExternalLink, ListChecks, Loader2, Mail, Phone, RefreshCw, Reply, Send, X } from "lucide-react";
 import type { TodoItem } from "@shared/types";
 import { relativeTime } from "@shared/merge";
 import { normalizeUsPhone } from "@shared/phone";
@@ -18,14 +18,36 @@ export function TodoList({ compact }: { compact: boolean }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** Non-null while picking several items to check off or clear at once. */
+  const [selected, setSelected] = useState<Set<string> | null>(null);
 
   const open = useMemo(() => state.items.filter((i) => !i.doneAt), [state.items]);
   const done = useMemo(() => state.items.filter((i) => i.doneAt).sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "")), [state.items]);
 
-  const toggle = async (item: TodoItem) => {
-    const r = await window.contacts.setTodoDone(item.id, !item.doneAt);
+  const apply = async (ids: string[], action: "done" | "undone" | "dismiss" | "restore") => {
+    const r = await window.contacts.updateTodos(ids, action);
     useContactsStore.setState({ todos: r.state });
     if (r.warning) showToast(r.warning, "error");
+    return r;
+  };
+  const toggle = (item: TodoItem) => void apply([item.id], item.doneAt ? "undone" : "done");
+  const dismiss = async (item: TodoItem) => {
+    await apply([item.id], "dismiss");
+    showToast(`Closed ${item.authorName.split(" ")[0]}'s mention. Bring it back from the bottom of the list.`);
+  };
+  const pick = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const bulk = async (action: "done" | "dismiss") => {
+    const ids = [...(selected ?? [])].filter((id) => open.some((i) => i.id === id));
+    if (!ids.length) return;
+    await apply(ids, action);
+    setSelected(null);
+    showToast(`${action === "done" ? "Checked off" : "Closed"} ${ids.length} item${ids.length === 1 ? "" : "s"}`);
   };
   const send = async (item: TodoItem) => {
     if (!draft.trim() || sending) return;
@@ -60,9 +82,26 @@ export function TodoList({ compact }: { compact: boolean }) {
     const isDone = Boolean(item.doneAt);
     const phone = item.authorPhone ? normalizeUsPhone(item.authorPhone) : "";
     const isExpanded = expanded === item.id;
+    const picking = selected !== null && !isDone;
+    const isPicked = picking && selected.has(item.id);
     return (
-      <li key={item.id} className={cn("contact-row group relative rounded-2xl px-2.5", compact ? "py-1.5" : "py-2")}>
+      <li key={item.id} className={cn("contact-row group relative rounded-2xl px-2.5", compact ? "py-1.5" : "py-2", isPicked && "bg-primary/10")}>
         <div className="flex items-start gap-2.5">
+          {picking ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={isPicked}
+              aria-label={`Select "${item.text.slice(0, 40)}"`}
+              onClick={() => pick(item.id)}
+              className={cn(
+                "no-drag mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors",
+                isPicked ? "border-primary bg-primary text-primary-foreground" : "border-foreground/30 hover:border-primary",
+              )}
+            >
+              {isPicked ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+            </button>
+          ) : (
           <button
             type="button"
             role="checkbox"
@@ -77,12 +116,24 @@ export function TodoList({ compact }: { compact: boolean }) {
           >
             {isDone ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
           </button>
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-1.5">
               <p className={cn("min-w-0 truncate text-[13px] font-medium", isDone && "text-muted-foreground")}>{item.authorName}</p>
               <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground" title={item.createdAt ? new Date(item.createdAt).toLocaleString() : undefined}>
                 {relativeTime(item.createdAt).replace(" ago", "")}
               </span>
+              {!isDone && !picking ? (
+                <button
+                  type="button"
+                  aria-label={`Close ${item.authorName}'s mention without doing it`}
+                  title="Close (ignore this one)"
+                  onClick={() => void dismiss(item)}
+                  className="no-drag -my-1 -mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground/70 hover:bg-foreground/10 hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
             </div>
             {item.parentName ? <p className="truncate text-[11px] text-muted-foreground">on {item.parentName}</p> : null}
             <button
@@ -97,7 +148,7 @@ export function TodoList({ compact }: { compact: boolean }) {
             >
               {item.text || "(no text)"}
             </button>
-            {!isDone ? (
+            {!isDone && !picking ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <button type="button" className="fu-btn fu-btn-primary" onClick={() => { setReplying(replying === item.id ? null : item.id); setDraft(""); }}>
                   <Reply className="h-3 w-3" /> Reply
@@ -159,6 +210,21 @@ export function TodoList({ compact }: { compact: boolean }) {
               ? `Chatter @mentions · checked ${relativeTime(state.lastFetchAt)}`
               : "Not checked yet"}
         </p>
+        {open.length > 1 || selected ? (
+          <button
+            type="button"
+            aria-pressed={selected !== null}
+            aria-label={selected ? "Stop selecting" : "Select several"}
+            title={selected ? "Stop selecting" : "Select several to check off or clear at once"}
+            onClick={() => setSelected((v) => (v ? null : new Set()))}
+            className={cn(
+              "no-drag glass-inset inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:text-foreground",
+              selected ? "text-primary" : "text-muted-foreground",
+            )}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
         <button
           type="button"
           aria-label="Check Chatter now"
@@ -182,6 +248,26 @@ export function TodoList({ compact }: { compact: boolean }) {
           Couldn't check Chatter just now. The list below is from the last successful check.
         </div>
       ) : null}
+      {selected ? (
+        <div role="toolbar" aria-label="Selected items" className="no-drag mx-3 mb-2 flex flex-wrap items-center gap-1.5 rounded-xl bg-foreground/[0.06] px-2.5 py-1.5 text-[12px]">
+          <span className="font-medium tabular-nums">{selected.size} selected</span>
+          <button
+            type="button"
+            className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            onClick={() => setSelected(selected.size === open.length ? new Set() : new Set(open.map((i) => i.id)))}
+          >
+            {selected.size === open.length ? "None" : "All"}
+          </button>
+          <span className="ml-auto flex gap-1.5">
+            <button type="button" className="fu-btn fu-btn-primary" disabled={!selected.size} onClick={() => void bulk("done")}>
+              <CheckCheck className="h-3 w-3" /> Done
+            </button>
+            <button type="button" className="fu-btn" disabled={!selected.size} onClick={() => void bulk("dismiss")}>
+              <X className="h-3 w-3" /> Clear
+            </button>
+          </span>
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {open.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-muted-foreground">
@@ -203,6 +289,18 @@ export function TodoList({ compact }: { compact: boolean }) {
             </button>
             {showDone ? <ul className="space-y-1">{done.slice(0, DONE_SHOWN).map(row)}</ul> : null}
           </div>
+        ) : null}
+        {state.dismissedCount ? (
+          <p className="px-2.5 pt-2 text-[11px] text-muted-foreground">
+            {state.dismissedCount} closed ·{" "}
+            <button
+              type="button"
+              className="no-drag underline underline-offset-2 hover:text-foreground"
+              onClick={() => void apply([], "restore").then(() => showToast("Brought back the closed mentions"))}
+            >
+              Bring back
+            </button>
+          </p>
         ) : null}
       </div>
     </div>

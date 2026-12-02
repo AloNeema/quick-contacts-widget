@@ -51,6 +51,7 @@ const api: ContactsApi = {
   getTodos: () => ipcRenderer.invoke(IPC.todosGet),
   refreshTodos: () => ipcRenderer.invoke(IPC.todosRefresh),
   setTodoDone: (id, done) => ipcRenderer.invoke(IPC.todosSetDone, id, done),
+  updateTodos: (ids, action) => ipcRenderer.invoke(IPC.todosUpdate, ids, action),
   replyToTodo: (id, text) => ipcRenderer.invoke(IPC.todosReply, id, text),
   onTeamStatusChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);

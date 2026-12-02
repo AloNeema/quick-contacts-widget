@@ -18,12 +18,14 @@ interface Saved {
   items: ChatterTodo[];
   /** id -> when you checked it off. */
   done: Record<string, string>;
+  /** id -> when you closed it with X (ignored, not done). */
+  dismissed: Record<string, string>;
   /** Contact details of the people who tagged you, by Salesforce user id. */
   people: Record<string, { email?: string; phone?: string }>;
   lastFetchAt?: string;
 }
 
-let data: Saved = { items: [], done: {}, people: {} };
+let data: Saved = { items: [], done: {}, dismissed: {}, people: {} };
 let loaded = false;
 let fetching = false;
 let lastError: string | undefined;
@@ -37,7 +39,7 @@ async function load(): Promise<void> {
   if (loaded) return;
   try {
     const parsed = JSON.parse(await fs.readFile(file(), "utf8")) as Partial<Saved>;
-    data = { items: parsed.items ?? [], done: parsed.done ?? {}, people: parsed.people ?? {}, lastFetchAt: parsed.lastFetchAt };
+    data = { items: parsed.items ?? [], done: parsed.done ?? {}, dismissed: parsed.dismissed ?? {}, people: parsed.people ?? {}, lastFetchAt: parsed.lastFetchAt };
   } catch {
     /* first run */
   }
@@ -51,10 +53,13 @@ async function save(): Promise<void> {
 }
 
 export function getTodosState(): TodosState {
-  const items: TodoItem[] = data.items.map((t) => ({ ...t, doneAt: data.done[t.id], authorEmail: data.people[t.authorId]?.email, authorPhone: data.people[t.authorId]?.phone }));
+  const items: TodoItem[] = data.items
+    .filter((t) => !data.dismissed[t.id])
+    .map((t) => ({ ...t, doneAt: data.done[t.id], authorEmail: data.people[t.authorId]?.email, authorPhone: data.people[t.authorId]?.phone }));
   return {
     items,
     openCount: items.filter((i) => !i.doneAt).length,
+    dismissedCount: data.items.length - items.length,
     signedIn: isSalesforceSignedIn(),
     fetching,
     lastFetchAt: data.lastFetchAt,
@@ -93,6 +98,7 @@ export async function refreshTodos(): Promise<TodosState> {
     data.items = mergeTodos(data.items, latest, Date.now());
     const known = new Set(data.items.map((t) => t.id));
     for (const id of Object.keys(data.done)) if (!known.has(id)) delete data.done[id];
+    for (const id of Object.keys(data.dismissed)) if (!known.has(id)) delete data.dismissed[id];
     const missing = [...new Set(data.items.map((t) => t.authorId))].filter((id) => /^005[A-Za-z0-9]{12,15}$/.test(id) && !data.people[id]);
     if (missing.length) {
       const list = missing.map((id) => `'${id}'`).join(",");
@@ -111,24 +117,49 @@ export async function refreshTodos(): Promise<TodosState> {
   return emit();
 }
 
-/** Check an item off (or back on). Liking is best effort and never blocks checking off. */
-export async function setTodoDone(id: string, done: boolean): Promise<{ state: TodosState; warning?: string }> {
+export type TodoAction = "done" | "undone" | "dismiss" | "restore";
+
+/**
+ * Check items off (or back on), close them with X (ignored, not done) or bring closed ones back.
+ * "restore" with no ids brings back everything you closed. Only "done" can like the post, and
+ * liking is best effort: it never blocks checking off.
+ */
+export async function updateTodos(ids: string[], action: TodoAction): Promise<{ state: TodosState; warning?: string }> {
   await load();
-  const item = data.items.find((t) => t.id === id);
-  if (!item) return { state: getTodosState(), warning: "That item is no longer in your list." };
-  if (done) data.done[id] = new Date().toISOString();
-  else delete data.done[id];
+  const now = new Date().toISOString();
+  const targets = action === "restore" && ids.length === 0 ? data.items.filter((t) => data.dismissed[t.id]) : data.items.filter((t) => ids.includes(t.id));
+  if (!targets.length) return { state: getTodosState(), warning: "That item is no longer in your list." };
+  for (const t of targets) {
+    if (action === "done") data.done[t.id] = now;
+    else if (action === "undone") delete data.done[t.id];
+    else if (action === "dismiss") data.dismissed[t.id] = now;
+    else delete data.dismissed[t.id];
+  }
   await save();
-  let warning: string | undefined;
-  if (done && getState().settings.salesforce.likeOnDone) {
-    try {
-      if (item.kind === "post") await sfRequest(`/chatter/feed-elements/${encodeURIComponent(item.feedElementId)}/capabilities/chatter-likes/items`, { method: "POST" });
-      else await sfRequest(`/chatter/comments/${encodeURIComponent(item.id)}/likes`, { method: "POST" });
-    } catch (err) {
-      warning = `Checked off, but the like didn't go through: ${err instanceof Error ? err.message : String(err)}`;
+  let failed = 0;
+  let reason = "";
+  if (action === "done" && getState().settings.salesforce.likeOnDone) {
+    for (const item of targets) {
+      try {
+        if (item.kind === "post") await sfRequest(`/chatter/feed-elements/${encodeURIComponent(item.feedElementId)}/capabilities/chatter-likes/items`, { method: "POST" });
+        else await sfRequest(`/chatter/comments/${encodeURIComponent(item.id)}/likes`, { method: "POST" });
+      } catch (err) {
+        failed++;
+        reason ||= err instanceof Error ? err.message : String(err);
+      }
     }
   }
+  const warning = !failed
+    ? undefined
+    : targets.length === 1
+      ? `Checked off, but the like didn't go through: ${reason}`
+      : `Checked off, but ${failed} of ${targets.length} likes didn't go through: ${reason}`;
   return { state: emit(), warning };
+}
+
+/** Check one item off (or back on). */
+export function setTodoDone(id: string, done: boolean): Promise<{ state: TodosState; warning?: string }> {
+  return updateTodos([id], done ? "done" : "undone");
 }
 
 /** Post a reply on the thread where you were mentioned. */
