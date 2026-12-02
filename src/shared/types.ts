@@ -398,8 +398,11 @@ export interface TodoItem extends ChatterTodo {
 }
 
 export interface TodosState {
+  /** Open and done items; dismissed ones are left out. */
   items: TodoItem[];
   openCount: number;
+  /** Items you closed with X; they can be brought back. */
+  dismissedCount: number;
   signedIn: boolean;
   fetching: boolean;
   lastFetchAt?: string;

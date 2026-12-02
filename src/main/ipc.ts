@@ -33,7 +33,7 @@ import { checkForUpdates, getUpdateStatus, installUpdate, rescheduleUpdates, set
 import { refreshLogos } from "./logos";
 import { addClientContact, openClientEmail, previewClientEmail, contactsChangedForClients, getClientsState, markClient, markClients, markClientsViewed, rescheduleClients, restoreHiddenClients, scanClients } from "./clients";
 import { sfDeals, sfRefreshStatus, sfSignIn, sfSignOut, sfSync } from "./salesforce";
-import { getTodosState, refreshTodos, replyToTodo, salesforceChangedForTodos, setTodoDone } from "./chatter";
+import { getTodosState, refreshTodos, replyToTodo, salesforceChangedForTodos, setTodoDone, updateTodos } from "./chatter";
 
 const incomingSchema = z.object({
   name: z.string().min(1),
@@ -291,6 +291,9 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.todosGet, () => getTodosState());
   ipcMain.handle(IPC.todosRefresh, () => refreshTodos());
   ipcMain.handle(IPC.todosSetDone, (_e, id: unknown, done: unknown) => setTodoDone(z.string().min(1).max(64).parse(id), z.boolean().parse(done)));
+  ipcMain.handle(IPC.todosUpdate, (_e, ids: unknown, action: unknown) =>
+    updateTodos(z.array(z.string().min(1).max(64)).max(500).parse(ids), z.enum(["done", "undone", "dismiss", "restore"]).parse(action)),
+  );
   ipcMain.handle(IPC.todosReply, async (_e, id: unknown, text: unknown) => {
     try {
       await replyToTodo(z.string().min(1).max(64).parse(id), z.string().trim().min(1).max(5000).parse(text));

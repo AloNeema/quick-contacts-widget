@@ -52,6 +52,7 @@ export const IPC = {
   todosGet: "todos:get",
   todosRefresh: "todos:refresh",
   todosSetDone: "todos:set-done",
+  todosUpdate: "todos:update",
   todosReply: "todos:reply",
   todosChanged: "todos:changed",
   widgetShowTab: "widget:show-tab",
@@ -139,6 +140,8 @@ export interface ContactsApi {
   getTodos(): Promise<TodosState>;
   refreshTodos(): Promise<TodosState>;
   setTodoDone(id: string, done: boolean): Promise<{ state: TodosState; warning?: string }>;
+  /** Check off, un-check, close with X, or bring back closed items ("restore" with no ids restores all). */
+  updateTodos(ids: string[], action: "done" | "undone" | "dismiss" | "restore"): Promise<{ state: TodosState; warning?: string }>;
   replyToTodo(id: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>;
   onTodosChanged(cb: (state: TodosState) => void): () => void;
   onShowTab(cb: (tab: "contacts" | "clients" | "todos") => void): () => void;
