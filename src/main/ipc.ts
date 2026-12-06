@@ -15,6 +15,8 @@ import { deletePhoto, deletePhotoForContact, photosBaseUrl, pickPhoto, setPhotoF
 import { pickImportFile } from "./importer";
 import * as XLSX from "xlsx";
 import { contactsToSheetRows } from "@shared/teamList";
+import { dismissPendingCall, getPendingCall, logPendingCall, notePlacedCall } from "./callLog";
+import { CALL_OUTCOMES } from "@shared/callLog";
 import { getTeamListStatus, syncTeamList, teamListUrlChanged } from "./teamList";
 import { applyLaunchAtLogin } from "./autoLaunch";
 import {
@@ -251,11 +253,27 @@ export function registerIpc(): void {
 
   ipcMain.handle(IPC.dialOpen, async (_e, raw: unknown): Promise<Result> => {
     const req = z.object({ action: z.enum(["call", "sms"]), phone: z.string(), contactId: z.string().optional() }).parse(raw);
-    return dispatchDial(getState().settings.dialer, req, {
+    const result = await dispatchDial(getState().settings.dialer, req, {
       openExternal: openExternalSafe,
       copy: phone => clipboard.writeText(phone),
       recordUse,
     });
+    if (result.ok && req.action === "call") notePlacedCall(req.contactId);
+    return result;
+  });
+
+  ipcMain.handle(IPC.callPendingGet, () => getPendingCall());
+  ipcMain.handle(IPC.callDismiss, (_e, id: unknown) => dismissPendingCall(z.string().max(200).parse(id)));
+  ipcMain.handle(IPC.callLog, (_e, id: unknown, input: unknown) => {
+    const outcomes = CALL_OUTCOMES.map((o) => o.value) as [string, ...string[]];
+    const parsed = z
+      .object({
+        outcome: z.enum(outcomes),
+        notes: z.string().max(4000),
+        followUp: z.union([z.enum(["none", "tomorrow", "3days", "nextweek"]), z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })]),
+      })
+      .parse(input) as Parameters<typeof logPendingCall>[1];
+    return logPendingCall(z.string().max(200).parse(id), parsed);
   });
 
   ipcMain.handle(IPC.emailOpen, async (_e, raw: unknown, rawId?: unknown): Promise<Result> => {

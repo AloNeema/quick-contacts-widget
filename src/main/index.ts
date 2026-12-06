@@ -11,6 +11,7 @@ import { applyLaunchAtLogin } from "./autoLaunch";
 import { applyHotkey, releaseHotkey } from "./hotkey";
 import { initM365 } from "./m365";
 import { initTeamList } from "./teamList";
+import { initCallLog } from "./callLog";
 import { initUpdater } from "./updater";
 import { initSalesforce } from "./salesforce";
 import { refreshLogos } from "./logos";
@@ -82,6 +83,7 @@ if (!gotLock) {
     });
 
     initTeamList((s) => broadcast(IPC.teamStatusChanged, s));
+    initCallLog((p) => broadcast(IPC.callPendingChanged, p));
     startAutoSync();
 
     app.on("activate", () => {

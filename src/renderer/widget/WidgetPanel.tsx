@@ -3,6 +3,7 @@ import { AtSign, ChevronRight, MoreHorizontal, Plus, PanelLeftClose, PanelRightC
 import { ClientsList, type ClientFilter } from "./ClientsList";
 import { SortMenu } from "./SortMenu";
 import { QuickAdd } from "./QuickAdd";
+import { CallLogCard } from "./CallLogCard";
 import { TodoList } from "./TodoList";
 import { filterContacts, groupsOf, recentContacts } from "@shared/merge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@renderer/components/ui/tooltip";
@@ -341,6 +342,8 @@ export function WidgetPanel() {
         </div>
         </>
         )}
+
+        <CallLogCard />
 
         {toast ? (
           <div

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { DEFAULT_SETTINGS } from "@shared/defaults";
-import type { ClientsState, Contact, M365Status, PresenceMap, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
+import type { ClientsState, Contact, M365Status, PendingCall, PresenceMap, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
 
 interface ContactsState {
   ready: boolean;
@@ -15,6 +15,7 @@ interface ContactsState {
   sf: SalesforceStatus;
   clients: ClientsState;
   todos: TodosState;
+  pendingCall: PendingCall | null;
   toast: { id: number; message: string; tone: "info" | "error" } | null;
   hydrate: () => Promise<void>;
   setContacts: (contacts: Contact[]) => void;
@@ -30,6 +31,7 @@ let unsubscribeUpdate: (() => void) | null = null;
 let unsubscribeSf: (() => void) | null = null;
 let unsubscribeClients: (() => void) | null = null;
 let unsubscribeTodos: (() => void) | null = null;
+let unsubscribeCall: (() => void) | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useContactsStore = create<ContactsState>((set, get) => ({
@@ -45,6 +47,7 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
   sf: { configured: false, signedIn: false },
   clients: { items: [], newCount: 0, hiddenCount: 0, scanning: false },
   todos: { items: [], openCount: 0, dismissedCount: 0, signedIn: false, fetching: false },
+  pendingCall: null,
   toast: null,
   hydrate: async () => {
     const state = await window.contacts.getState();
@@ -69,6 +72,9 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
     unsubscribeTodos?.();
     unsubscribeTodos = window.contacts.onTodosChanged((todos) => set({ todos }));
     void window.contacts.getTodos().then((todos) => set({ todos }));
+    unsubscribeCall?.();
+    unsubscribeCall = window.contacts.onPendingCallChanged((pendingCall) => set({ pendingCall }));
+    void window.contacts.getPendingCall().then((pendingCall) => set({ pendingCall }));
   },
   setContacts: (contacts) => set({ contacts }),
   setSettings: (settings) => set({ settings }),

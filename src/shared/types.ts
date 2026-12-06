@@ -144,6 +144,18 @@ export interface SalesforceSettings {
   showDeals: boolean;
   /** To-do tab: like the Chatter post when you check it off, so the person who tagged you sees it. */
   likeOnDone?: boolean;
+  /** After a call from the widget, ask how it went and save it to Salesforce. Absent = on. */
+  logCalls?: boolean;
+}
+
+/** A call placed from the widget that hasn't been logged or dismissed yet. */
+export interface PendingCall {
+  id: string;
+  contactId: string;
+  name: string;
+  /** The contact is linked to a Salesforce Contact or Lead, so the call can be saved. */
+  linked: boolean;
+  startedAt: string;
 }
 
 export interface SalesforceStatus {
