@@ -9,7 +9,7 @@ import { formatPhoneForDisplay, preferredPhone } from "@shared/phone";
 import { CopyField } from "./CopyField";
 import { useContactsStore } from "@renderer/store/useContacts";
 import { cn } from "@renderer/lib/utils";
-import { bestOffer, isDeclined, type DealOffer, type DealSubmission } from "@shared/dealStatus";
+import { bestOffer, isDeclined, usableOffers, type DealOffer, type DealSubmission } from "@shared/dealStatus";
 
 function fmtWhen(iso: string): string {
   const d = new Date(iso);
@@ -107,6 +107,7 @@ export function ContactDetails({ contact }: { contact: Contact }) {
           {deals === null && sfSignedIn ? (
             <p className="mt-1 flex items-center gap-1.5 pl-5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Loading deals…</p>
           ) : deals?.deals.length ? (
+            <>
             <ul className="mt-1.5 space-y-1 pl-5">
               {deals.deals.map((d) => (
                 <li key={d.id}>
@@ -119,6 +120,8 @@ export function ContactDetails({ contact }: { contact: Contact }) {
                 </li>
               ))}
             </ul>
+            {deals.lenderError ? <p className="mt-1 pl-5 text-[11.5px] text-muted-foreground">{deals.lenderError}</p> : null}
+            </>
           ) : deals && !deals.error ? (
             <p className="mt-1 pl-5 text-muted-foreground">{contact.sf.kind === "lead" ? `Lead · ${contact.sf.topDeal?.stage ?? "open"}` : "No open opportunities."}</p>
           ) : deals?.error ? (
@@ -170,19 +173,26 @@ export function ContactDetails({ contact }: { contact: Contact }) {
   );
 }
 
-/** Offers that came back (best first) and where the file stands with each lender. */
+/**
+ * Usable offers (by the Offer Tool War Room's rule: approved submission, same lender, approval date,
+ * not Rejected/Removed/Revision), best first; other offer rows below, dimmed, with their status shown;
+ * then where the file stands with each lender.
+ */
 function LenderActivity({ offers, submissions }: { offers: DealOffer[]; submissions: DealSubmission[] }) {
   if (!offers.length && !submissions.length) return null;
-  const best = bestOffer(offers);
-  const sorted = [...offers].sort((a, b) => (a === best ? -1 : b === best ? 1 : (b.amount ?? 0) - (a.amount ?? 0)));
+  const usable = usableOffers(offers, submissions);
+  const best = bestOffer(usable);
+  const sorted = [...usable].sort((a, b) => (a === best ? -1 : b === best ? 1 : (b.amount ?? 0) - (a.amount ?? 0)));
+  const other = offers.filter((o) => !usable.includes(o));
   const terms = (o: DealOffer) =>
     [o.payback ? `${fmtMoney(o.payback)} back` : null, o.termMonths ? `${o.termMonths} mo` : null, o.payment ? `${fmtMoney(o.payment)}${o.schedule ? ` ${o.schedule.toLowerCase()}` : ""}` : null, o.rate ? `${o.rate} factor` : null]
       .filter(Boolean)
       .join(" · ");
+  const lenderLine = (s: DealSubmission) => `${s.funder ?? "Lender"} ${isDeclined(s) ? "declined" : (s.status ?? "submitted").toLowerCase()}`;
   return (
     <div className="mt-1 space-y-1 border-l border-foreground/10 pl-2 text-[11.5px]">
-      {sorted.slice(0, 5).map((o) => (
-        <p key={o.id} className="flex items-baseline gap-1.5" title={o.status ? `Status: ${o.status}` : undefined}>
+      {sorted.map((o) => (
+        <p key={o.id} className="flex items-baseline gap-1.5">
           <span className={cn("shrink-0 tabular-nums font-medium", o === best ? "text-foreground" : "text-foreground/75")}>{o.amount ? fmtMoney(o.amount) : "Offer"}</span>
           <span className="min-w-0 flex-1 text-muted-foreground">
             {o.funder ?? "Lender"}
@@ -191,15 +201,14 @@ function LenderActivity({ offers, submissions }: { offers: DealOffer[]; submissi
           {o === best ? <span className="ml-auto shrink-0 text-[10.5px] font-medium text-primary">best</span> : null}
         </p>
       ))}
-      {offers.length > 5 ? <p className="text-muted-foreground">+{offers.length - 5} more offers</p> : null}
+      {other.length ? (
+        <p className="text-muted-foreground/70" title="Not usable terms: the offer was rejected, removed or sent for revision, has no approval date, or its lender submission isn't approved.">
+          Not usable: {other.map((o) => `${o.funder ?? "Lender"}${o.amount ? ` ${fmtMoney(o.amount)}` : ""} (${o.status ?? "no approval"})`).join(", ")}
+        </p>
+      ) : null}
       {submissions.length ? (
         <p className="text-muted-foreground" title={submissions.map((s) => `${s.funder ?? "Lender"}: ${s.status ?? "—"}${s.declineReason ? ` (${s.declineReason})` : ""}`).join("\n")}>
-          With {submissions.length} lender{submissions.length === 1 ? "" : "s"}:{" "}
-          {submissions
-            .slice(0, 4)
-            .map((s) => `${s.funder ?? "Lender"} ${isDeclined(s) ? "declined" : (s.status ?? "submitted").toLowerCase()}`)
-            .join(", ")}
-          {submissions.length > 4 ? `, +${submissions.length - 4}` : ""}
+          With {submissions.length} lender{submissions.length === 1 ? "" : "s"}: {submissions.map(lenderLine).join(", ")}
         </p>
       ) : null}
     </div>

@@ -199,6 +199,8 @@ export interface SalesforceDeals {
   accountName?: string;
   deals: SalesforceDeal[];
   error?: string;
+  /** The deals loaded but their lender offers/submissions didn't; shown under the deals. */
+  lenderError?: string;
 }
 
 export interface SalesforceSyncSummary {
