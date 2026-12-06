@@ -112,13 +112,20 @@ export function SalesforceSettings() {
         </div>
         <div className="flex items-start justify-between gap-6">
           <div>
+            <Label className="text-sm">Log my calls</Label>
+            <p className="mt-1 text-xs text-muted-foreground">After you call someone from the widget, a card asks how it went (spoke, no answer, voicemail…) and saves it to their Salesforce record, with an optional follow-up task. Same format as the Offer Tool&apos;s Today tab.</p>
+          </div>
+          <Switch checked={sf.logCalls !== false} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, logCalls: v } })} />
+        </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
             <Label className="text-sm">Like the post when I check off a to-do</Label>
             <p className="mt-1 text-xs text-muted-foreground">The To-do tab lists Chatter posts and replies that @mention you. With this on, checking one off also likes it in Chatter, so the person who tagged you sees it was handled.</p>
           </div>
           <Switch checked={sf.likeOnDone === true} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, likeOnDone: v } })} />
         </div>
         <p className="text-xs text-muted-foreground">
-          Tokens are stored encrypted on this PC. The widget only writes to Salesforce when you ask it to: a Chatter reply you send from the To-do tab, or a like if the setting above is on. It never changes records.
+          Tokens are stored encrypted on this PC. The widget only writes to Salesforce when you ask it to: a call you log, a Chatter reply you send from the To-do tab, or a like if that setting is on. It never edits existing records.
         </p>
       </section>
     </div>

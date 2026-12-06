@@ -52,6 +52,14 @@ const api: ContactsApi = {
   refreshTodos: () => ipcRenderer.invoke(IPC.todosRefresh),
   setTodoDone: (id, done) => ipcRenderer.invoke(IPC.todosSetDone, id, done),
   updateTodos: (ids, action) => ipcRenderer.invoke(IPC.todosUpdate, ids, action),
+  getPendingCall: () => ipcRenderer.invoke(IPC.callPendingGet),
+  logCall: (id, input) => ipcRenderer.invoke(IPC.callLog, id, input),
+  dismissCall: (id) => ipcRenderer.invoke(IPC.callDismiss, id),
+  onPendingCallChanged: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, p: Parameters<typeof cb>[0]) => cb(p);
+    ipcRenderer.on(IPC.callPendingChanged, listener);
+    return () => ipcRenderer.removeListener(IPC.callPendingChanged, listener);
+  },
   replyToTodo: (id, text) => ipcRenderer.invoke(IPC.todosReply, id, text),
   onTeamStatusChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);

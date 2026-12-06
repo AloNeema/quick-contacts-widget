@@ -1,4 +1,5 @@
-import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
+import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, PendingCall, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
+import type { CallLogInput } from "./callLog";
 
 export const IPC = {
   backupStatus: "backup:status",
@@ -55,6 +56,10 @@ export const IPC = {
   todosUpdate: "todos:update",
   todosReply: "todos:reply",
   todosChanged: "todos:changed",
+  callPendingGet: "call:pending-get",
+  callLog: "call:log",
+  callDismiss: "call:dismiss",
+  callPendingChanged: "call:pending-changed",
   widgetShowTab: "widget:show-tab",
   sfStatus: "sf:status",
   sfSignIn: "sf:sign-in",
@@ -141,6 +146,11 @@ export interface ContactsApi {
   refreshTodos(): Promise<TodosState>;
   setTodoDone(id: string, done: boolean): Promise<{ state: TodosState; warning?: string }>;
   /** Check off, un-check, close with X, or bring back closed items ("restore" with no ids restores all). */
+  getPendingCall(): Promise<PendingCall | null>;
+  /** Save how the pending call went (and an optional follow-up) to Salesforce. */
+  logCall(id: string, input: CallLogInput): Promise<{ ok: true; message: string } | { ok: false; error: string }>;
+  dismissCall(id: string): Promise<PendingCall | null>;
+  onPendingCallChanged(cb: (p: PendingCall | null) => void): () => void;
   updateTodos(ids: string[], action: "done" | "undone" | "dismiss" | "restore"): Promise<{ state: TodosState; warning?: string }>;
   replyToTodo(id: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>;
   onTodosChanged(cb: (state: TodosState) => void): () => void;
