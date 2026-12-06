@@ -62,7 +62,8 @@ export function usableOffers(offers: DealOffer[], submissions: DealSubmission[])
   const approved = new Map(submissions.filter((s) => APPROVED_SUBMISSION.has(s.status ?? "")).map((s) => [s.id, s]));
   return offers.filter((o) => {
     const sub = o.submissionId ? approved.get(o.submissionId) : undefined;
-    return Boolean(sub && o.approvedOn && !DEAD_OFFER.has(o.status ?? "") && (!sub.funderId || !o.funderId || sub.funderId === o.funderId));
+    // Same lender on both sides, as the War Room requires (it refuses a submission with no lender).
+    return Boolean(sub && sub.funderId && o.funderId && sub.funderId === o.funderId && o.approvedOn && !DEAD_OFFER.has(o.status ?? ""));
   });
 }
 
@@ -87,6 +88,7 @@ export function summarizeDeal(offers: DealOffer[], submissions: DealSubmission[]
 
 /** $50,000 -> "$50k", $1,250,000 -> "$1.25M", $7,500 -> "$7.5k", $999,999 -> "$1M". */
 export function shortMoney(n: number): string {
+  if (n < 0) return `-${shortMoney(-n)}`;
   const k = +(n / 1_000).toFixed(1);
   if (k >= 1_000) return `$${+(n / 1_000_000).toFixed(2)}M`;
   const whole = Math.round(n);
@@ -98,12 +100,16 @@ export function shortMoney(n: number): string {
  * The one line under a name, most specific first so a narrow panel cuts the least useful end:
  * the Offer Tool's step (or the stage), then the best usable offer, then the lenders.
  * "Offer Pitched · best $50k of 2 · 4 lenders, 1 declined"
+ *
+ * The Offer Tool keeps the step current only while the deal is Approved; on any other stage a
+ * leftover step would hide where the deal really is, so the stage shows instead.
  */
 export function dealLine(deal: { stage: string; substage?: string; amount?: number; summary?: DealSummary }): string {
-  const parts = [deal.substage?.trim() || deal.stage];
+  const step = deal.substage?.trim();
+  const parts = [deal.stage === "Approved" && step ? step : deal.stage];
   const s = deal.summary;
   if (s?.offers) parts.push(s.best ? `best ${shortMoney(s.best.amount)} of ${s.offers}` : `${s.offers} offer${s.offers === 1 ? "" : "s"}`);
-  else if (deal.amount) parts.push(shortMoney(deal.amount));
+  else if (deal.amount && deal.amount > 0) parts.push(shortMoney(deal.amount));
   if (s?.submissions) parts.push(`${s.submissions} lender${s.submissions === 1 ? "" : "s"}${s.declined ? `, ${s.declined} declined` : ""}`);
   return parts.join(" · ");
 }

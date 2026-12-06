@@ -115,7 +115,7 @@ export function ContactDetails({ contact }: { contact: Contact }) {
                     <span className="min-w-0 flex-1 truncate text-foreground/85">{d.name}</span>
                     {d.amount ? <span className="shrink-0 tabular-nums text-muted-foreground">{fmtMoney(d.amount)}</span> : null}
                   </button>
-                  <span className="deal-pill mt-0.5 inline-block max-w-full truncate rounded-full px-1.5 py-px text-[11px] font-medium">{d.substage && d.substage !== d.stage ? `${d.stage} · ${d.substage}` : d.stage}</span>
+                  <span className="deal-pill mt-0.5 inline-block max-w-full truncate rounded-full px-1.5 py-px text-[11px] font-medium">{d.stage === "Approved" && d.substage?.trim() ? `${d.stage} · ${d.substage}` : d.stage}</span>
                   <LenderActivity offers={d.offers ?? []} submissions={d.submissions ?? []} />
                 </li>
               ))}

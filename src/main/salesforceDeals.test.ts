@@ -19,6 +19,7 @@ const org = {
   substageField: true,
   hideSubstageColumn: false,
   offersFail: false,
+  offersGone: false,
   substage: "Offer Pitched" as string | null,
   queries: [] as string[],
 };
@@ -46,6 +47,7 @@ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
   }
   if (q.includes("FROM McaApp__Offer__c")) {
     if (org.offersFail) return new Response(JSON.stringify([{ message: "REQUEST_LIMIT_EXCEEDED" }]), { status: 403 });
+    if (org.offersGone) return new Response(JSON.stringify([{ message: "No such column 'McaApp__Rate__c' on entity 'McaApp__Offer__c'.", errorCode: "INVALID_FIELD" }]), { status: 400 });
     return page(
       [
         { Id: "o1", McaApp__Opportunity__c: OPP, McaApp__Submission__c: "sA", McaApp__Funder__c: "fA", McaApp__Funder__r: { Name: "Kapitus" }, McaApp__Status__c: "Removed", McaApp__Approval_Date__c: "2026-12-01", McaApp__Amount__c: 80000 },
@@ -64,16 +66,25 @@ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
   return new Response("[]", { status: 404 });
 }));
 
-const sf = await import("./salesforce");
+let sf: typeof import("./salesforce");
 const top = () => state.contacts[0].sf?.topDeal;
+const SAVED = { id: OPP, name: "BrightPath - MCA", stage: "Approved", substage: "Accepted", summary: { offers: 2, best: { amount: 45000, funder: "OnDeck" }, submissions: 3, declined: 1 } };
+/** Dana, linked, with a row snapshot from an earlier sync (or none). */
+const seed = (topDeal?: typeof SAVED) => {
+  state.contacts = [{ ...createContact({ name: "Dana Whitfield", email: "dana@brightpath.com" }, 0), id: "c1", ...(topDeal ? { sf: { kind: "contact" as const, id: "0035g00000AbCdEAAZ", accountId: "0015g00000AbCdEAAZ", accountName: "BrightPath", syncedAt: "x", topDeal } } : {}) }];
+};
 
 describe("Salesforce deal status sync", () => {
-  beforeEach(() => {
-    Object.assign(org, { describeFails: false, substageField: true, hideSubstageColumn: false, offersFail: false, substage: "Offer Pitched", queries: [] });
+  beforeEach(async () => {
+    Object.assign(org, { describeFails: false, substageField: true, hideSubstageColumn: false, offersFail: false, offersGone: false, substage: "Offer Pitched", queries: [] });
+    // A fresh module each time: no org check or drawer result left over from another test.
+    vi.resetModules();
+    sf = await import("./salesforce");
+    seed(SAVED);
   });
 
   it("counts only usable offers, follows every page, and stores the offer step", async () => {
-    state.contacts = [{ ...createContact({ name: "Dana Whitfield", email: "dana@brightpath.com" }, 0), id: "c1" }];
+    seed();
     const r = await sf.sfSync();
     expect(r.status.lastError).toBeUndefined();
     expect(top()).toMatchObject({ id: OPP, stage: "Approved", substage: "Offer Pitched", summary: { offers: 2, best: { amount: 45000, funder: "OnDeck" }, submissions: 3, declined: 1 } });
@@ -82,9 +93,15 @@ describe("Salesforce deal status sync", () => {
 
   it("keeps the saved lender summary when the offers read fails", async () => {
     org.offersFail = true;
-    org.substage = "Accepted";
+    org.substage = "Offer Pitched";
     await sf.sfSync();
-    expect(top()).toMatchObject({ substage: "Accepted", summary: { offers: 2, best: { amount: 45000 } } });
+    expect(top()).toMatchObject({ substage: "Offer Pitched", summary: SAVED.summary });
+  });
+
+  it("drops offers it can no longer read instead of freezing the old numbers", async () => {
+    org.offersGone = true;
+    await sf.sfSync();
+    expect(top()?.summary).toEqual({ offers: 0, best: undefined, submissions: 3, declined: 1 });
   });
 
   it("falls back without the offer-step column when it disappears, keeping the saved step", async () => {
@@ -95,13 +112,11 @@ describe("Salesforce deal status sync", () => {
   });
 
   it("keeps both the step and the lender summary when the org check itself fails", async () => {
-    org.hideSubstageColumn = true; // drops the cached field check, so the org is checked again…
-    org.describeFails = true; // …and that check fails
-    org.substage = "Funded?";
+    org.describeFails = true;
     const r = await sf.sfSync();
     expect(r.status.lastError).toBeUndefined();
-    expect(top()).toMatchObject({ substage: "Accepted", summary: { offers: 2 } });
-    expect(org.queries.some((q) => q.includes("McaApp__"))).toBe(false);
+    expect(top()).toMatchObject({ substage: "Accepted", summary: SAVED.summary });
+    expect(org.queries.some((q) => q.includes("Approval_Substage__c") || q.includes("McaApp__"))).toBe(false);
   });
 
   it("drawer: reports a lender read failure and doesn't cache it", async () => {
@@ -115,5 +130,15 @@ describe("Salesforce deal status sync", () => {
     const second = await sf.sfDeals("c1");
     expect(second.lenderError).toBeUndefined();
     expect(second.deals[0].offers?.map((o) => o.id)).toEqual(["o1", "o2", "o3"]);
+  });
+
+  it("drawer: shows the saved offer step when it can't be read, and reads again next time", async () => {
+    org.hideSubstageColumn = true;
+    const first = await sf.sfDeals("c1");
+    expect(first.deals[0].substage).toBe("Accepted");
+    org.hideSubstageColumn = false;
+    org.substage = "Offer Pitched";
+    const second = await sf.sfDeals("c1");
+    expect(second.deals[0].substage).toBe("Offer Pitched");
   });
 });

@@ -325,29 +325,35 @@ interface LenderActivityResult {
 }
 
 /** Lender offers and submissions on these deals, grouped by deal, read in full (every page). */
+/** Errors that a retry won't fix: the object or one of its fields doesn't exist or is hidden from you. */
+const GONE = /No such column|is not supported|Didn't understand relationship|INVALID_FIELD|INVALID_TYPE/i;
+
 async function lenderActivity(dealIds: string[]): Promise<LenderActivityResult> {
   const out: LenderActivityResult = { ok: true, offers: new Map(), submissions: new Map() };
   const ids = [...new Set(dealIds)].filter((id) => /^006[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/.test(id));
   if (!ids.length) return out;
   const shape = await orgShape();
   if (!shape.known) return { ...out, ok: false };
-  try {
-    for (let i = 0; i < ids.length; i += LENDER_CHUNK) {
-      const list = ids.slice(i, i + LENDER_CHUNK).map(soqlStr).join(",");
-      if (shape.offers) {
-        const rows = await soqlAll<Record<string, unknown>>(`SELECT ${OFFER_FIELDS} FROM McaApp__Offer__c WHERE McaApp__Opportunity__c IN (${list}) ORDER BY CreatedDate DESC`);
-        for (const [deal, offers] of byDeal(rows, offerFromRow)) out.offers.set(deal, [...(out.offers.get(deal) ?? []), ...offers]);
+  const read = async <T>(from: string, fields: string, order: string, map: (r: Record<string, unknown>) => T, into: Map<string, T[]>) => {
+    try {
+      for (let i = 0; i < ids.length; i += LENDER_CHUNK) {
+        const list = ids.slice(i, i + LENDER_CHUNK).map(soqlStr).join(",");
+        const rows = await soqlAll<Record<string, unknown>>(`SELECT ${fields} FROM ${from} WHERE McaApp__Opportunity__c IN (${list}) ORDER BY ${order}`);
+        for (const [deal, items] of byDeal(rows, map)) into.set(deal, [...(into.get(deal) ?? []), ...items]);
       }
-      if (shape.submissions) {
-        const rows = await soqlAll<Record<string, unknown>>(`SELECT ${SUBMISSION_FIELDS} FROM McaApp__Submission__c WHERE McaApp__Opportunity__c IN (${list}) ORDER BY McaApp__Date_Submitted__c DESC NULLS LAST`);
-        for (const [deal, subs] of byDeal(rows, submissionFromRow)) out.submissions.set(deal, [...(out.submissions.get(deal) ?? []), ...subs]);
-      }
+      return true;
+    } catch (err) {
+      console.warn(`${from} unavailable`, err);
+      orgShapePromise = null; // check the org again next time: access may have changed
+      into.clear();
+      // Gone for good: read as none, so the row stops showing numbers that can't be refreshed.
+      return GONE.test(err instanceof Error ? err.message : String(err));
     }
-  } catch (err) {
-    console.warn("lender offers/submissions unavailable", err);
-    return { ok: false, offers: new Map(), submissions: new Map() };
-  }
-  return out;
+  };
+  const offersOk = !shape.offers || (await read("McaApp__Offer__c", OFFER_FIELDS, "CreatedDate DESC", offerFromRow, out.offers));
+  const submissionsOk = !shape.submissions || (await read("McaApp__Submission__c", SUBMISSION_FIELDS, "McaApp__Date_Submitted__c DESC NULLS LAST", submissionFromRow, out.submissions));
+  // Usable offers need both lists, so a failure in either keeps what the row already had.
+  return offersOk && submissionsOk ? out : { ok: false, offers: new Map(), submissions: new Map() };
 }
 
 type TopDeal = NonNullable<Contact["sf"]>["topDeal"];
@@ -450,12 +456,16 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
   if (!contact?.sf) return base;
   if (!(await loadTokens())) return { ...base, error: "Not signed in to Salesforce" };
   const result: SalesforceDeals = { ...base, recordUrl: recordUrl(contact.sf.id), accountName: contact.sf.accountName, accountUrl: contact.sf.accountId ? recordUrl(contact.sf.accountId) : undefined };
+  let cacheable = true;
   try {
     if (contact.sf.kind === "contact" && contact.sf.accountId) {
       const deals = await openDeals(contact.sf.accountId);
       const opps = deals.opps;
       const activity = await lenderActivity(opps.map((o) => o.Id));
       if (!activity.ok) result.lenderError = "Couldn't load lender offers just now. Open the row again to retry.";
+      // The offer step couldn't be read this time: show the one the row has rather than nothing, and retry next open.
+      if (!deals.substageKnown) cacheable = false;
+      const savedStep = (id: string) => (contact.sf?.topDeal?.id === id ? contact.sf.topDeal.substage : undefined);
       result.deals = opps.map<SalesforceDeal>((o) => ({
         id: o.Id,
         name: o.Name,
@@ -463,7 +473,7 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
         amount: o.Amount ?? undefined,
         closeDate: o.CloseDate ?? undefined,
         url: recordUrl(o.Id),
-        substage: o.Approval_Substage__c ?? undefined,
+        substage: deals.substageKnown ? (o.Approval_Substage__c ?? undefined) : savedStep(o.Id),
         offers: activity.offers.get(o.Id),
         submissions: activity.submissions.get(o.Id),
       }));
@@ -476,6 +486,6 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
     result.error = err instanceof Error ? err.message : String(err);
   }
   // A failed read is not cached, so opening the row again retries it.
-  if (!result.error && !result.lenderError) dealsCache.set(contactId, result);
+  if (cacheable && !result.error && !result.lenderError) dealsCache.set(contactId, result);
   return result;
 }

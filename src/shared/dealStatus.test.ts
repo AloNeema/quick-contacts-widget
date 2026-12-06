@@ -37,6 +37,9 @@ describe("deal status", () => {
     expect(usableOffers(offers, subs).map((o) => o.id)).toEqual(["3", "4"]);
     expect(summarizeDeal(offers, subs)).toEqual({ offers: 2, best: { amount: 55000, funder: "Lender B" }, submissions: 4, declined: 1 });
     expect(summarizeDeal([], [])).toBeUndefined();
+    // No lender id on either side: the War Room can't match it, so neither do we.
+    expect(usableOffers([offer("10", "A", 150000, { funderId: undefined })], subs)).toEqual([]);
+    expect(usableOffers([offer("11", "E", 90000, { funderId: "f-anyone" })], [sub("E", "Approved", undefined as unknown as string)].map((x) => ({ ...x, funderId: undefined })))).toEqual([]);
   });
 
   it("picks the largest offer, smaller payback on a tie", () => {
@@ -51,11 +54,15 @@ describe("deal status", () => {
     expect(dealLine({ stage: "Qualification", amount: 25000 })).toBe("Qualification · $25k");
     expect(dealLine({ stage: "Approved", substage: " ", amount: 25000 })).toBe("Approved · $25k");
     expect(dealLine({ stage: "Approved", summary: { offers: 1, submissions: 1, declined: 0 } })).toBe("Approved · 1 offer · 1 lender");
+    // A step left over from when the deal was Approved doesn't hide where it is now.
+    expect(dealLine({ stage: "Contracts", substage: "Accepted", summary })).toBe("Contracts · best $50k of 2 · 4 lenders, 1 declined");
+    expect(dealLine({ stage: "Approved", amount: -1500 })).toBe("Approved");
   });
 
   it("formats money compactly, choosing the unit after rounding", () => {
     expect([shortMoney(7500), shortMoney(50000), shortMoney(1250000), shortMoney(950)]).toEqual(["$7.5k", "$50k", "$1.25M", "$950"]);
     expect([shortMoney(999999), shortMoney(999.5), shortMoney(999949)]).toEqual(["$1M", "$1k", "$999.9k"]);
+    expect([shortMoney(-1500), shortMoney(-1250000)]).toEqual(["-$1.5k", "-$1.25M"]);
   });
 
   it("groups rows by deal and skips rows without one", () => {
