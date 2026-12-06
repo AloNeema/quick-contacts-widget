@@ -4,6 +4,7 @@ import { ClientsList, type ClientFilter } from "./ClientsList";
 import { SortMenu } from "./SortMenu";
 import { QuickAdd } from "./QuickAdd";
 import { CallLogCard } from "./CallLogCard";
+import { ProposalAlertCard } from "./ProposalAlertCard";
 import { TodoList } from "./TodoList";
 import { filterContacts, groupsOf, recentContacts } from "@shared/merge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@renderer/components/ui/tooltip";
@@ -54,6 +55,8 @@ export function WidgetPanel() {
   const m365SignedIn = useContactsStore((s) => s.m365.signedIn);
   const waitingCount = clients.items.filter((i) => i.waitingOnYou).length;
   const todoCount = useContactsStore((s) => s.todos.openCount);
+  const alertCount = useContactsStore((s) => (s.proposals.enabled ? s.proposals.alerts.length : 0));
+  const [alertFocus, setAlertFocus] = useState<string | undefined>(undefined);
   useEffect(() => window.contacts.onShowTab((t) => {
     setTab(t);
     if (dock.enabled) {
@@ -128,6 +131,19 @@ export function WidgetPanel() {
   const searchRef = useRef<HTMLInputElement>(null);
   const showToast = useContactsStore((s) => s.showToast);
 
+  // The "client opened a proposal" pop-up was clicked: open the panel on that alert.
+  useEffect(
+    () =>
+      window.contacts.onProposalReveal((id) => {
+        setAlertFocus(id);
+        if (dock.enabled) {
+          setDockExpanded(true);
+          void window.contacts.dockExpand(true);
+        }
+      }),
+    [dock.enabled],
+  );
+
   useEffect(
     () =>
       window.contacts.onFocusSearch(() => {
@@ -155,7 +171,7 @@ export function WidgetPanel() {
   if (dock.enabled && !dockExpanded) {
     return (
       <div className="h-full w-full">
-        <DockStrip contacts={visible} photosBaseUrl={photosBaseUrl} side={dock.side} onExpand={expandDock} onUndock={toggleDock} />
+        <DockStrip contacts={visible} photosBaseUrl={photosBaseUrl} side={dock.side} alertCount={alertCount} onExpand={expandDock} onUndock={toggleDock} />
       </div>
     );
   }
@@ -343,6 +359,7 @@ export function WidgetPanel() {
         </>
         )}
 
+        <ProposalAlertCard focusId={alertFocus} />
         <CallLogCard />
 
         {toast ? (

@@ -27,6 +27,7 @@ let status: SalesforceStatus = { configured: false, signedIn: false };
 let tokens: Tokens | null = null;
 let notify: ((s: SalesforceStatus) => void) | null = null;
 const dealsCache = new Map<string, SalesforceDeals>();
+let userIdPromise: Promise<string> | null = null;
 
 function tokenPath(): string {
   return path.join(app.getPath("userData"), "salesforce-tokens.bin");
@@ -147,6 +148,7 @@ export async function sfSignIn(): Promise<SalesforceStatus> {
       /* optional */
     }
     await saveTokens(t);
+    userIdPromise = null;
     return set({ configured: true, signedIn: true, instanceUrl: t.instanceUrl, username: t.username, lastError: undefined });
   } catch (err) {
     return set({ lastError: err instanceof Error ? err.message : String(err) });
@@ -164,6 +166,7 @@ export async function sfSignOut(): Promise<SalesforceStatus> {
     }).catch(() => undefined);
   }
   await saveTokens(null);
+  userIdPromise = null;
   orgShapePromise = null; // a different org may sign in next
   dealsCache.clear();
   return sfRefreshStatus();
@@ -204,6 +207,19 @@ export async function sfRequest<T>(pathAndQuery: string, init: RequestInit = {},
     throw new Error(message ?? `Salesforce ${res.status}`);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+/** Your Salesforce user Id: the end of the sign-in identity URL, else Chatter's "me". */
+export function salesforceUserId(): Promise<string> {
+  userIdPromise ??= (async () => {
+    const fromIdentity = (await loadTokens())?.idUrl?.split("/").pop();
+    if (fromIdentity && /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/.test(fromIdentity)) return fromIdentity;
+    return (await sfRequest<{ id: string }>("/chatter/users/me")).id;
+  })().catch((err: unknown) => {
+    userIdPromise = null;
+    throw err;
+  });
+  return userIdPromise;
 }
 
 export function salesforceInstanceUrl(): string | undefined {

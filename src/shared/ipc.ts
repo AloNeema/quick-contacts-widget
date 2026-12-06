@@ -1,4 +1,4 @@
-import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, PendingCall, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
+import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, PendingCall, ProposalAlertsState, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
 import type { CallLogInput } from "./callLog";
 
 export const IPC = {
@@ -66,6 +66,11 @@ export const IPC = {
   sfSignOut: "sf:sign-out",
   sfSync: "sf:sync",
   sfDeals: "sf:deals",
+  proposalsGet: "proposals:get",
+  proposalsCheck: "proposals:check",
+  proposalsDismiss: "proposals:dismiss",
+  proposalsChanged: "proposals:changed",
+  proposalReveal: "proposals:reveal",
   // main -> renderer
   stateChanged: "state:changed",
   presenceChanged: "presence:changed",
@@ -160,6 +165,14 @@ export interface ContactsApi {
   sfSignOut(): Promise<SalesforceStatus>;
   sfSync(): Promise<{ summary: SalesforceSyncSummary; status: SalesforceStatus }>;
   sfDeals(contactId: string): Promise<SalesforceDeals>;
+  /** A client opened a proposal: alerts from the Offer Tool's Chatter posts on your deals. */
+  getProposalAlerts(): Promise<ProposalAlertsState>;
+  checkProposalAlerts(): Promise<ProposalAlertsState>;
+  /** Close alerts with X; no ids closes all of them. */
+  dismissProposalAlerts(ids: string[]): Promise<ProposalAlertsState>;
+  onProposalAlertsChanged(cb: (state: ProposalAlertsState) => void): () => void;
+  /** The pop-up was clicked: show that alert. */
+  onProposalReveal(cb: (dealId: string) => void): () => void;
   onSfStatusChanged(cb: (status: SalesforceStatus) => void): () => void;
   onUpdateStatusChanged(cb: (status: UpdateStatus) => void): () => void;
   onStateChanged(cb: (state: { settings: Settings; contacts: Contact[] }) => void): () => void;

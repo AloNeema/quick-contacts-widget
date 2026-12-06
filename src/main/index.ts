@@ -17,6 +17,7 @@ import { initSalesforce } from "./salesforce";
 import { refreshLogos } from "./logos";
 import { initClients } from "./clients";
 import { initTodos } from "./chatter";
+import { initProposalAlerts } from "./proposalAlerts";
 import { setTrayBadge } from "./tray";
 import { broadcast } from "./windows";
 import { IPC } from "@shared/ipc";
@@ -62,6 +63,19 @@ if (!gotLock) {
     initUpdater((s) => broadcast(IPC.updateStatusChanged, s));
     initSalesforce((s) => broadcast(IPC.sfStatusChanged, s));
     void initTodos((s) => broadcast(IPC.todosChanged, s));
+    void initProposalAlerts({
+      onChange: (s) => broadcast(IPC.proposalsChanged, s),
+      // Clicking the pop-up shows the widget (opening the docked strip) on that alert.
+      onReveal: (id) => {
+        const existing = getWidgetWindow();
+        const win = existing ?? createWidgetWindow();
+        win.show();
+        win.focus();
+        const send = () => win.webContents.send(IPC.proposalReveal, id);
+        if (existing && !win.webContents.isLoading()) send();
+        else win.webContents.once("did-finish-load", () => setTimeout(send, 500));
+      },
+    });
     void initClients((s) => {
       broadcast(IPC.clientsChanged, s);
       setTrayBadge(s.newCount);

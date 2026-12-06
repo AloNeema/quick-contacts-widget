@@ -61,6 +61,19 @@ export function refreshTrayMenu(): void {
         broadcast(IPC.stateChanged, { settings: s, contacts: getState().contacts });
       },
     },
+    ...(settings.salesforce.proposalAlerts !== false
+      ? [
+          {
+            label: "Do not disturb (proposal pop-ups)",
+            type: "checkbox" as const,
+            checked: Boolean(settings.salesforce.proposalMuted),
+            click: async (item: Electron.MenuItem) => {
+              const s = await patchSettings({ salesforce: { ...getState().settings.salesforce, proposalMuted: item.checked } });
+              broadcast(IPC.stateChanged, { settings: s, contacts: getState().contacts });
+            },
+          },
+        ]
+      : []),
     { type: "separator" },
     { label: `Version ${app.getVersion()}`, enabled: false },
     {
