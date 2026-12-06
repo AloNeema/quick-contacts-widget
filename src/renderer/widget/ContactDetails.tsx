@@ -8,6 +8,8 @@ import { salesforceRecordUrl } from "@shared/salesforceLinks";
 import { formatPhoneForDisplay, preferredPhone } from "@shared/phone";
 import { CopyField } from "./CopyField";
 import { useContactsStore } from "@renderer/store/useContacts";
+import { cn } from "@renderer/lib/utils";
+import { bestOffer, isDeclined, type DealOffer, type DealSubmission } from "@shared/dealStatus";
 
 function fmtWhen(iso: string): string {
   const d = new Date(iso);
@@ -110,9 +112,10 @@ export function ContactDetails({ contact }: { contact: Contact }) {
                 <li key={d.id}>
                   <button type="button" onClick={() => open(d.url)} className="flex w-full items-center gap-2 text-left hover:underline underline-offset-2">
                     <span className="min-w-0 flex-1 truncate text-foreground/85">{d.name}</span>
-                    <span className="deal-pill shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium">{d.stage}</span>
                     {d.amount ? <span className="shrink-0 tabular-nums text-muted-foreground">{fmtMoney(d.amount)}</span> : null}
                   </button>
+                  <span className="deal-pill mt-0.5 inline-block max-w-full truncate rounded-full px-1.5 py-px text-[11px] font-medium">{d.substage && d.substage !== d.stage ? `${d.stage} · ${d.substage}` : d.stage}</span>
+                  <LenderActivity offers={d.offers ?? []} submissions={d.submissions ?? []} />
                 </li>
               ))}
             </ul>
@@ -162,6 +165,42 @@ export function ContactDetails({ contact }: { contact: Contact }) {
           {ctx.available && !ctx.lastEmail && !ctx.nextMeeting && !ctx.error ? <p className="text-muted-foreground">No recent email or upcoming meeting with {contact.name.split(" ")[0]}.</p> : null}
           {ctx.error ? <p className="text-muted-foreground">{ctx.error}</p> : null}
         </>
+      ) : null}
+    </div>
+  );
+}
+
+/** Offers that came back (best first) and where the file stands with each lender. */
+function LenderActivity({ offers, submissions }: { offers: DealOffer[]; submissions: DealSubmission[] }) {
+  if (!offers.length && !submissions.length) return null;
+  const best = bestOffer(offers);
+  const sorted = [...offers].sort((a, b) => (a === best ? -1 : b === best ? 1 : (b.amount ?? 0) - (a.amount ?? 0)));
+  const terms = (o: DealOffer) =>
+    [o.payback ? `${fmtMoney(o.payback)} back` : null, o.termMonths ? `${o.termMonths} mo` : null, o.payment ? `${fmtMoney(o.payment)}${o.schedule ? ` ${o.schedule.toLowerCase()}` : ""}` : null, o.rate ? `${o.rate} factor` : null]
+      .filter(Boolean)
+      .join(" · ");
+  return (
+    <div className="mt-1 space-y-1 border-l border-foreground/10 pl-2 text-[11.5px]">
+      {sorted.slice(0, 5).map((o) => (
+        <p key={o.id} className="flex items-baseline gap-1.5" title={o.status ? `Status: ${o.status}` : undefined}>
+          <span className={cn("shrink-0 tabular-nums font-medium", o === best ? "text-foreground" : "text-foreground/75")}>{o.amount ? fmtMoney(o.amount) : "Offer"}</span>
+          <span className="min-w-0 flex-1 text-muted-foreground">
+            {o.funder ?? "Lender"}
+            {terms(o) ? ` · ${terms(o)}` : ""}
+          </span>
+          {o === best ? <span className="ml-auto shrink-0 text-[10.5px] font-medium text-primary">best</span> : null}
+        </p>
+      ))}
+      {offers.length > 5 ? <p className="text-muted-foreground">+{offers.length - 5} more offers</p> : null}
+      {submissions.length ? (
+        <p className="text-muted-foreground" title={submissions.map((s) => `${s.funder ?? "Lender"}: ${s.status ?? "—"}${s.declineReason ? ` (${s.declineReason})` : ""}`).join("\n")}>
+          With {submissions.length} lender{submissions.length === 1 ? "" : "s"}:{" "}
+          {submissions
+            .slice(0, 4)
+            .map((s) => `${s.funder ?? "Lender"} ${isDeclined(s) ? "declined" : (s.status ?? "submitted").toLowerCase()}`)
+            .join(", ")}
+          {submissions.length > 4 ? `, +${submissions.length - 4}` : ""}
+        </p>
       ) : null}
     </div>
   );

@@ -11,6 +11,7 @@ import { Avatar } from "./Avatar";
 import { useContactsStore } from "@renderer/store/useContacts";
 import { QuickActions } from "./QuickActions";
 import { ContactDragHandle, type useContactReorder } from "@renderer/hooks/useContactReorder";
+import { dealLine } from "@shared/dealStatus";
 
 export function fmtMoney(n: number): string {
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`;
@@ -70,8 +71,8 @@ export function ContactRow({ contact, photosBaseUrl, compact, open, onToggle, re
         <div className="relative h-[18px] text-xs leading-[18px] text-muted-foreground">
           <p className="absolute inset-0 flex items-center gap-1.5 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
             {deal ? (
-              <span className="deal-pill shrink-0 rounded-full px-1.5 text-[11px] font-medium leading-[16px]" title={`${deal.name} · Salesforce`}>
-                {deal.stage}{deal.amount ? ` · ${fmtMoney(deal.amount)}` : ""}
+              <span className="deal-pill min-w-0 max-w-[75%] shrink truncate rounded-full px-1.5 text-[11px] font-medium leading-[16px]" title={`${deal.name} · ${dealLine(deal)}${deal.summary?.best?.funder ? ` (best from ${deal.summary.best.funder})` : ""}`}>
+                {dealLine(deal)}
               </span>
             ) : null}
             <span className="min-w-0 truncate">{subtitle}</span>

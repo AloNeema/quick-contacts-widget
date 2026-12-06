@@ -14,6 +14,7 @@ import path from "node:path";
 import { SALESFORCE_REDIRECT_URI, SALESFORCE_SCOPES } from "@shared/defaults";
 import { applySyncChanges } from "@shared/merge";
 import { singleFlight } from "@shared/autoSync";
+import { OFFER_FIELDS, SUBMISSION_FIELDS, byDeal, offerFromRow, submissionFromRow, summarizeDeal, type DealOffer, type DealSubmission } from "@shared/dealStatus";
 import type { Contact, SalesforceDeal, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, SalesforceRecordLink } from "@shared/types";
 import { getState, setContacts } from "./store";
 
@@ -163,6 +164,7 @@ export async function sfSignOut(): Promise<SalesforceStatus> {
     }).catch(() => undefined);
   }
   await saveTokens(null);
+  orgShapePromise = null; // a different org may sign in next
   dealsCache.clear();
   return sfRefreshStatus();
 }
@@ -229,19 +231,74 @@ const soqlStr = (v: string) => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")
 
 interface SfContact { Id: string; Email?: string; AccountId?: string; Account?: { Name?: string } | null }
 interface SfLead { Id: string; Email?: string; Company?: string; Status?: string; IsConverted?: boolean }
-interface SfOpp { Id: string; Name: string; StageName: string; Amount?: number | null; CloseDate?: string | null; AccountId?: string }
+interface SfOpp { Id: string; Name: string; StageName: string; Amount?: number | null; CloseDate?: string | null; AccountId?: string; Approval_Substage__c?: string | null }
 
 function recordUrl(id: string): string {
   return `${tokens?.instanceUrl ?? ""}/${id}`;
 }
 
+/**
+ * What this org has beyond standard Salesforce, checked once per sign-in: the Offer Tool's offer step
+ * on deals and the MCA app's lender offers and submissions. Anything missing is simply not shown,
+ * so a different org never breaks the sync.
+ */
+interface OrgShape { substage: boolean; offers: boolean; submissions: boolean }
+let orgShapePromise: Promise<OrgShape> | null = null;
+function orgShape(): Promise<OrgShape> {
+  orgShapePromise ??= (async () => {
+    const shape: OrgShape = { substage: false, offers: false, submissions: false };
+    try {
+      const opp = await sfRequest<{ fields: { name: string }[] }>("/sobjects/Opportunity/describe");
+      shape.substage = opp.fields.some((f) => f.name === "Approval_Substage__c");
+      const all = await sfRequest<{ sobjects: { name: string; queryable: boolean }[] }>("/sobjects");
+      const can = (n: string) => all.sobjects.some((o) => o.name === n && o.queryable);
+      shape.offers = can("McaApp__Offer__c");
+      shape.submissions = can("McaApp__Submission__c");
+    } catch (err) {
+      console.warn("Salesforce org check failed; showing standard deal fields only", err);
+      orgShapePromise = null; // try again next time
+    }
+    return shape;
+  })();
+  return orgShapePromise;
+}
+
 async function openDeals(accountId: string): Promise<SfOpp[]> {
-  return soql<SfOpp>(`SELECT Id, Name, StageName, Amount, CloseDate FROM Opportunity WHERE AccountId = ${soqlStr(accountId)} AND IsClosed = false ORDER BY CloseDate NULLS LAST, Amount DESC NULLS LAST LIMIT 5`);
+  const extra = (await orgShape()).substage ? ", Approval_Substage__c" : "";
+  return soql<SfOpp>(`SELECT Id, Name, StageName, Amount, CloseDate${extra} FROM Opportunity WHERE AccountId = ${soqlStr(accountId)} AND IsClosed = false ORDER BY CloseDate NULLS LAST, Amount DESC NULLS LAST LIMIT 5`);
+}
+
+/** Lender offers and submissions on these deals, grouped by deal. Best effort: none on failure. */
+async function lenderActivity(dealIds: string[]): Promise<{ offers: Map<string, DealOffer[]>; submissions: Map<string, DealSubmission[]> }> {
+  const out = { offers: new Map<string, DealOffer[]>(), submissions: new Map<string, DealSubmission[]>() };
+  const ids = [...new Set(dealIds)].filter((id) => /^006[A-Za-z0-9]{12}([A-Za-z0-9]{3})?$/.test(id));
+  if (!ids.length) return out;
+  const shape = await orgShape();
+  try {
+    for (let i = 0; i < ids.length; i += 100) {
+      const list = ids.slice(i, i + 100).map(soqlStr).join(",");
+      if (shape.offers) {
+        const rows = await soql<Record<string, unknown>>(`SELECT ${OFFER_FIELDS} FROM McaApp__Offer__c WHERE McaApp__Opportunity__c IN (${list}) ORDER BY CreatedDate DESC LIMIT 2000`);
+        for (const [deal, offers] of byDeal(rows, offerFromRow)) out.offers.set(deal, [...(out.offers.get(deal) ?? []), ...offers]);
+      }
+      if (shape.submissions) {
+        const rows = await soql<Record<string, unknown>>(`SELECT ${SUBMISSION_FIELDS} FROM McaApp__Submission__c WHERE McaApp__Opportunity__c IN (${list}) ORDER BY McaApp__Date_Submitted__c DESC NULLS LAST LIMIT 2000`);
+        for (const [deal, subs] of byDeal(rows, submissionFromRow)) out.submissions.set(deal, [...(out.submissions.get(deal) ?? []), ...subs]);
+      }
+    }
+  } catch (err) {
+    console.warn("lender offers/submissions unavailable", err);
+  }
+  return out;
 }
 
 type TopDeal = NonNullable<Contact["sf"]>["topDeal"];
-const topDealOf = (opps: SfOpp[]): TopDeal =>
-  opps[0] ? { id: opps[0].Id, name: opps[0].Name, stage: opps[0].StageName, amount: opps[0].Amount ?? undefined, closeDate: opps[0].CloseDate ?? undefined } : undefined;
+const topDealOf = (opps: SfOpp[], activity?: Awaited<ReturnType<typeof lenderActivity>>): TopDeal => {
+  const o = opps[0];
+  if (!o) return undefined;
+  const summary = activity ? summarizeDeal(activity.offers.get(o.Id) ?? [], activity.submissions.get(o.Id) ?? []) : undefined;
+  return { id: o.Id, name: o.Name, stage: o.StageName, amount: o.Amount ?? undefined, closeDate: o.CloseDate ?? undefined, substage: o.Approval_Substage__c ?? undefined, summary };
+};
 
 /** Link every contact with an email to a Salesforce Contact (or Lead) and snapshot its top open deal. */
 export const sfSync = singleFlight(performSalesforceSync);
@@ -268,18 +325,19 @@ async function performSalesforceSync(): Promise<{ summary: SalesforceSyncSummary
     }
     const dealsByAccount = new Map<string, SfOpp[]>();
     for (const c of contacts) {
+      const accountId = c.email ? byEmail.get(c.email)?.AccountId : undefined;
+      if (accountId && !dealsByAccount.has(accountId)) dealsByAccount.set(accountId, await openDeals(accountId));
+    }
+    const activity = await lenderActivity([...dealsByAccount.values()].map((opps) => opps[0]?.Id).filter((id): id is string => Boolean(id)));
+    for (const c of contacts) {
       if (!c.email) {
         summary.unmatched++;
         continue;
       }
       const sfc = byEmail.get(c.email);
       if (sfc) {
-        let opps: SfOpp[] = [];
-        if (sfc.AccountId) {
-          if (!dealsByAccount.has(sfc.AccountId)) dealsByAccount.set(sfc.AccountId, await openDeals(sfc.AccountId));
-          opps = dealsByAccount.get(sfc.AccountId)!;
-        }
-        c.sf = { kind: "contact", id: sfc.Id, accountId: sfc.AccountId, accountName: sfc.Account?.Name ?? undefined, syncedAt: now, topDeal: topDealOf(opps) };
+        const opps = (sfc.AccountId && dealsByAccount.get(sfc.AccountId)) || [];
+        c.sf = { kind: "contact", id: sfc.Id, accountId: sfc.AccountId, accountName: sfc.Account?.Name ?? undefined, syncedAt: now, topDeal: topDealOf(opps, activity) };
         if (!c.company && sfc.Account?.Name) c.company = sfc.Account.Name;
         summary.linked++;
         continue;
@@ -331,8 +389,19 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
   try {
     if (contact.sf.kind === "contact" && contact.sf.accountId) {
       const opps = await openDeals(contact.sf.accountId);
-      result.deals = opps.map<SalesforceDeal>((o) => ({ id: o.Id, name: o.Name, stage: o.StageName, amount: o.Amount ?? undefined, closeDate: o.CloseDate ?? undefined, url: recordUrl(o.Id) }));
-      const top = topDealOf(opps);
+      const activity = await lenderActivity(opps.map((o) => o.Id));
+      result.deals = opps.map<SalesforceDeal>((o) => ({
+        id: o.Id,
+        name: o.Name,
+        stage: o.StageName,
+        amount: o.Amount ?? undefined,
+        closeDate: o.CloseDate ?? undefined,
+        url: recordUrl(o.Id),
+        substage: o.Approval_Substage__c ?? undefined,
+        offers: activity.offers.get(o.Id),
+        submissions: activity.submissions.get(o.Id),
+      }));
+      const top = topDealOf(opps, activity);
       if (JSON.stringify(top) !== JSON.stringify(contact.sf.topDeal)) {
         await setContacts(getState().contacts.map((c) => (c.id === contactId && c.sf ? { ...c, sf: { ...c.sf, topDeal: top } } : c)));
       }
