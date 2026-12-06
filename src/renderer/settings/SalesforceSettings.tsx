@@ -106,7 +106,7 @@ export function SalesforceSettings() {
         <div className="flex items-start justify-between gap-6">
           <div>
             <Label className="text-sm">Show top open deal under the name</Label>
-            <p className="mt-1 text-xs text-muted-foreground">Stage and amount of the nearest-closing open opportunity on the person's account, refreshed on sync and whenever you open their row.</p>
+            <p className="mt-1 text-xs text-muted-foreground">The nearest-closing open deal on the person's account: its stage, the Offer Tool's offer step (Offer Pitched, Accepted), the best lender offer and how many lenders have the file. Opening a row lists every offer and lender. Refreshed on sync and whenever you open their row.</p>
           </div>
           <Switch checked={sf.showDeals} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, showDeals: v } })} />
         </div>

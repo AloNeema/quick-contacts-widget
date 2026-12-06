@@ -1,3 +1,4 @@
+import type { DealOffer, DealSubmission, DealSummary } from "./dealStatus";
 import type { ChatterTodo } from "./chatterTodo";
 /** Shared data model for the QCF Contacts widget (main, preload and renderer). */
 
@@ -49,7 +50,17 @@ export interface Contact {
     accountId?: string;
     accountName?: string;
     syncedAt: string;
-    topDeal?: { id: string; name: string; stage: string; amount?: number; closeDate?: string };
+    topDeal?: {
+      id: string;
+      name: string;
+      stage: string;
+      amount?: number;
+      closeDate?: string;
+      /** The Offer Tool's offer step on the deal (Approval_Substage__c), e.g. "Offer Pitched". */
+      substage?: string;
+      /** Lender offers and submissions on the deal, when the org has the MCA app's objects. */
+      summary?: DealSummary;
+    };
   };
   /**
    * Set by the team list sync: "added" when the team list created this contact (removed again if it
@@ -174,6 +185,9 @@ export interface SalesforceDeal {
   amount?: number;
   closeDate?: string;
   url: string;
+  substage?: string;
+  offers?: DealOffer[];
+  submissions?: DealSubmission[];
 }
 
 export interface SalesforceDeals {

@@ -48,7 +48,24 @@ export const contactSchema = z.object({
       accountId: z.string().optional(),
       accountName: z.string().optional(),
       syncedAt: z.string(),
-      topDeal: z.object({ id: z.string(), name: z.string(), stage: z.string(), amount: z.number().optional(), closeDate: z.string().optional() }).optional(),
+      topDeal: z
+        .object({
+          id: z.string(),
+          name: z.string(),
+          stage: z.string(),
+          amount: z.number().optional(),
+          closeDate: z.string().optional(),
+          substage: z.string().optional(),
+          summary: z
+            .object({
+              offers: z.number(),
+              best: z.object({ amount: z.number(), funder: z.string().optional() }).optional(),
+              submissions: z.number(),
+              declined: z.number(),
+            })
+            .optional(),
+        })
+        .optional(),
     })
     .optional(),
   photo: z
