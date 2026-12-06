@@ -236,8 +236,9 @@ export async function soql<T>(query: string, retried = false): Promise<T[]> {
     if (nt) return soql<T>(query, true);
   }
   if (!res.ok) {
-    const body = (await res.json().catch(() => [])) as { message?: string }[];
-    throw new Error(body[0]?.message ?? `Salesforce ${res.status}`);
+    const body = (await res.json().catch(() => [])) as { message?: string; errorCode?: string }[];
+    // Status and Salesforce's error code ride along so callers can tell a refused query from a passing outage.
+    throw Object.assign(new Error(body[0]?.message ?? `Salesforce ${res.status}`), { status: res.status, errorCode: body[0]?.errorCode });
   }
   const data = (await res.json()) as { records: T[]; done: boolean };
   return data.records;

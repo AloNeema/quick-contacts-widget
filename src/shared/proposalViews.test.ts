@@ -70,6 +70,11 @@ describe("alerts", () => {
     expect(recordView([], view(11), now).pop).toBe(false); // overnight backlog: listed, not popped
     expect(recordView([], view(11), now).alerts).toHaveLength(1);
     expect(recordView([], view(1, { viewType: "document_request" }), now).pop).toBe(false);
+    // Pop-ups off (do not disturb, after hours): listed, and the hourly pop-up isn't used up.
+    const quiet = recordView([], view(1), now, false);
+    expect(quiet.pop).toBe(false);
+    expect(quiet.alerts[0].notifiedAt).toBeUndefined();
+    expect(recordView(quiet.alerts, view(0), now + 60_000).pop).toBe(true);
   });
 
   it("closing an alert keeps it closed until the client opens the offer again", () => {
@@ -112,7 +117,7 @@ describe("alerts", () => {
     expect(alertWho({ client: "Dana Whitfield", business: "Biz" })).toBe("Dana");
     expect(alertWho({ client: "", business: "Biz" })).toBe("Biz");
     expect(alertWho({ client: "", business: "" })).toBe("Your client");
-    expect(alertWho({ client: "Rob Kessler", business: "Biz" }, { name: "Dana Whitfield" })).toBe("Rob");
-    expect(alertWho({ client: " ", business: "Biz" }, { name: "Dana Whitfield" })).toBe("Dana");
+    expect(alertWho({ client: "Rob Kessler", business: "Biz" })).toBe("Rob");
+    expect(alertWho({ client: " ", business: "Biz" })).toBe("Biz");
   });
 });

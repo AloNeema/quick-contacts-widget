@@ -8,7 +8,13 @@ import { cn } from "@renderer/lib/utils";
 import { useContactsStore } from "@renderer/store/useContacts";
 
 /** "A client just opened their proposal": call them or open the deal while it's on their screen. */
-export function ProposalAlertCard({ focusId }: { focusId?: string }) {
+/** The alert a pop-up click asked for, and when; it leads only until a newer alert arrives. */
+export interface AlertFocus {
+  id: string;
+  at: string;
+}
+
+export function ProposalAlertCard({ focus, onFocusDone }: { focus?: AlertFocus; onFocusDone?: () => void }) {
   const proposals = useContactsStore((s) => s.proposals);
   const contacts = useContactsStore((s) => s.contacts);
   const showToast = useContactsStore((s) => s.showToast);
@@ -16,11 +22,15 @@ export function ProposalAlertCard({ focusId }: { focusId?: string }) {
   if (!proposals.enabled || !proposals.alerts.length) return null;
 
   const alerts = proposals.alerts;
-  const top = alerts.find((a) => a.id === focusId) ?? alerts[0];
+  const focused = focus && !alerts.some((a) => a.id !== focus.id && a.lastViewedAt > focus.at) ? alerts.find((a) => a.id === focus.id) : undefined;
+  const top = focused ?? alerts[0];
   const others = alerts.filter((a) => a !== top);
   const contactOf = (a: ProposalAlert) => (a.contactId ? contacts.find((c) => c.id === a.contactId) : undefined);
   const set = (p: Awaited<ReturnType<typeof window.contacts.dismissProposalAlerts>>) => useContactsStore.setState({ proposals: p });
-  const dismiss = (ids: string[]) => void window.contacts.dismissProposalAlerts(ids).then(set);
+  const dismiss = (ids: string[]) => {
+    if (focus && (!ids.length || ids.includes(focus.id))) onFocusDone?.();
+    void window.contacts.dismissProposalAlerts(ids).then(set);
+  };
   const call = (a: ProposalAlert, c: Contact) => {
     const number = preferredPhone(c, "call");
     if (!number) return;
@@ -32,14 +42,15 @@ export function ProposalAlertCard({ focusId }: { focusId?: string }) {
   };
   const open = (url?: string) => url && void window.contacts.openLink(url).then((r) => !r.ok && showToast(r.error, "error"));
 
+  const firstName = (c: Contact) => c.name.trim().split(/\s+/)[0];
   const actions = (a: ProposalAlert, small?: boolean) => {
     const c = contactOf(a);
     const canCall = c && preferredPhone(c, "call");
     return (
       <>
         {canCall ? (
-          <button type="button" className={cn("fu-btn fu-btn-primary", small && "px-2")} onClick={() => call(a, c)} aria-label={`Call ${c.name}`}>
-            <Phone className="h-3 w-3" aria-hidden /> {small ? "Call" : `Call ${c.name.trim().split(/\s+/)[0]}`}
+          <button type="button" className={cn("fu-btn fu-btn-primary", small && "px-2")} onClick={() => call(a, c)} aria-label={`Call ${c.name}`} title={`Call ${c.name}`}>
+            <Phone className="h-3 w-3" aria-hidden /> Call {firstName(c)}
           </button>
         ) : null}
         {a.dealUrl ? (
@@ -61,12 +72,16 @@ export function ProposalAlertCard({ focusId }: { focusId?: string }) {
         <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="text-[12.5px] font-medium leading-snug">
-            {alertWho(top, topContact)} opened {viewLabel(top.viewType)} <span className="font-normal text-muted-foreground">· {relativeTime(top.lastViewedAt)}</span>
+            {alertWho(top)} opened {viewLabel(top.viewType)} <span className="font-normal text-muted-foreground">· {relativeTime(top.lastViewedAt)}</span>
           </p>
           <p className="truncate text-[11.5px] text-muted-foreground">{details(top)}</p>
-          {!topContact ? <p className="text-[11px] text-muted-foreground/80">Not in your contacts yet, so there&apos;s no number to call.</p> : null}
+          {!topContact ? (
+            <p className="text-[11px] text-muted-foreground/80">Not in your contacts yet, so there&apos;s no number to call.</p>
+          ) : top.client.trim() && firstName(topContact).toLowerCase() !== alertWho(top).toLowerCase() ? (
+            <p className="text-[11px] text-muted-foreground/80">{top.client.trim()} isn&apos;t in your contacts; {topContact.name} is on this deal.</p>
+          ) : null}
         </div>
-        <button type="button" onClick={() => dismiss([top.id])} aria-label={`Close the alert for ${alertWho(top, topContact)}`} title="Close" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground">
+        <button type="button" onClick={() => dismiss([top.id])} aria-label={`Close the alert for ${alertWho(top)}`} title="Close" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -83,17 +98,16 @@ export function ProposalAlertCard({ focusId }: { focusId?: string }) {
       {more && others.length ? (
         <ul className="space-y-1.5 border-t border-foreground/10 pt-2" aria-label="More proposal alerts">
           {others.map((a) => {
-            const c = contactOf(a);
             return (
               <li key={a.id} className="flex items-center gap-1.5">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[12px]">
-                    {alertWho(a, c)} <span className="text-muted-foreground">· {relativeTime(a.lastViewedAt).replace(" ago", "")}</span>
+                    {alertWho(a)} <span className="text-muted-foreground">· {relativeTime(a.lastViewedAt).replace(" ago", "")}</span>
                   </p>
                   <p className="truncate text-[11px] text-muted-foreground">{details(a)}</p>
                 </div>
                 {actions(a, true)}
-                <button type="button" onClick={() => dismiss([a.id])} aria-label={`Close the alert for ${alertWho(a, c)}`} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground">
+                <button type="button" onClick={() => dismiss([a.id])} aria-label={`Close the alert for ${alertWho(a)}`} className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground">
                   <X className="h-3 w-3" />
                 </button>
               </li>

@@ -122,11 +122,15 @@ export const POP_WITHIN_MS = 10 * 60_000; // only views this recent pop up (no f
 export const RENOTIFY_AFTER_MS = 60 * 60_000; // one pop-up per deal per hour
 export const KEEP_ALERT_MS = 24 * 3_600_000;
 
-/** Fold one view into the alert list. Returns whether it should pop up now. */
+/**
+ * Fold one view into the alert list. Returns whether it should pop up now. `canPop` is false while
+ * pop-ups are off (do not disturb, after hours): the view is listed and the hourly pop-up isn't used up.
+ */
 export function recordView(
   alerts: ProposalAlertRecord[],
   view: { opportunityId: string; opportunityName: string; accountId?: string; createdAt: string } & ProposalView,
   now: number,
+  canPop = true,
 ): { alerts: ProposalAlertRecord[]; pop: boolean } {
   let existing = alerts.find((a) => a.id === view.opportunityId);
   if (existing?.dismissedAt) {
@@ -136,7 +140,7 @@ export function recordView(
   }
   const recent = now - Date.parse(view.createdAt) <= POP_WITHIN_MS;
   const quietFor = existing?.notifiedAt ? now - Date.parse(existing.notifiedAt) : Infinity;
-  const pop = alertsFor(view) && recent && quietFor >= RENOTIFY_AFTER_MS;
+  const pop = canPop && alertsFor(view) && recent && quietFor >= RENOTIFY_AFTER_MS;
   const base: ProposalAlertRecord = existing ?? {
     id: view.opportunityId,
     opportunityName: view.opportunityName,
@@ -183,8 +187,7 @@ export function inWorkHours(d: Date): boolean {
   return day >= 1 && day <= 5 && h >= 8 && h < 18;
 }
 
-/** The person to name in the pop-up: the client's first name from the post, else the contact's, else the business. */
-export function alertWho(a: Pick<ProposalAlertRecord, "client" | "business">, contact?: Pick<Contact, "name">): string {
-  const name = a.client.trim() || contact?.name.trim() || "";
-  return name.split(/\s+/)[0] || a.business.trim() || "Your client";
+/** Who opened it, as the post names them: the client's first name, else the business. Never a guess from your contacts. */
+export function alertWho(a: Pick<ProposalAlertRecord, "client" | "business">): string {
+  return a.client.trim().split(/\s+/)[0] || a.business.trim() || "Your client";
 }

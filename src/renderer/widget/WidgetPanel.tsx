@@ -4,7 +4,7 @@ import { ClientsList, type ClientFilter } from "./ClientsList";
 import { SortMenu } from "./SortMenu";
 import { QuickAdd } from "./QuickAdd";
 import { CallLogCard } from "./CallLogCard";
-import { ProposalAlertCard } from "./ProposalAlertCard";
+import { ProposalAlertCard, type AlertFocus } from "./ProposalAlertCard";
 import { TodoList } from "./TodoList";
 import { filterContacts, groupsOf, recentContacts } from "@shared/merge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@renderer/components/ui/tooltip";
@@ -56,7 +56,7 @@ export function WidgetPanel() {
   const waitingCount = clients.items.filter((i) => i.waitingOnYou).length;
   const todoCount = useContactsStore((s) => s.todos.openCount);
   const alertCount = useContactsStore((s) => (s.proposals.enabled ? s.proposals.alerts.length : 0));
-  const [alertFocus, setAlertFocus] = useState<string | undefined>(undefined);
+  const [alertFocus, setAlertFocus] = useState<AlertFocus | undefined>(undefined);
   useEffect(() => window.contacts.onShowTab((t) => {
     setTab(t);
     if (dock.enabled) {
@@ -118,6 +118,7 @@ export function WidgetPanel() {
   };
   const collapseDock = () => {
     setMoreOpen(false);
+    setAlertFocus(undefined);
     setDockExpanded(false);
     void window.contacts.dockExpand(false);
   };
@@ -135,7 +136,7 @@ export function WidgetPanel() {
   useEffect(
     () =>
       window.contacts.onProposalReveal((id) => {
-        setAlertFocus(id);
+        setAlertFocus({ id, at: new Date().toISOString() });
         if (dock.enabled) {
           setDockExpanded(true);
           void window.contacts.dockExpand(true);
@@ -359,7 +360,7 @@ export function WidgetPanel() {
         </>
         )}
 
-        <ProposalAlertCard focusId={alertFocus} />
+        <ProposalAlertCard focus={alertFocus} onFocusDone={() => setAlertFocus(undefined)} />
         <CallLogCard />
 
         {toast ? (

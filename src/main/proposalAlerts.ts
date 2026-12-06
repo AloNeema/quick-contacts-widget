@@ -33,18 +33,29 @@ const OVERLAP_MS = 3 * 60_000;
 /** The first check after install or a new sign-in looks this far back. */
 const FIRST_LOOKBACK_MS = 15 * 60_000;
 const PAGE = 200;
-const KEEP_SEEN = 1000;
+/** Pages read per check; a bigger backlog carries on from where it stopped at the next check. */
+const MAX_PAGES = 10;
+const KEEP_SEEN = 3000;
+/** FeedItem fallback: how long the list of your deals is reused before it's read again. */
+const DEALS_TTL_MS = 5 * 60_000;
 const POST_TYPES = "('TextPost', 'LinkPost')";
 
 interface Saved {
   /** The Salesforce user (and org) the alerts below belong to. */
   userId?: string;
   instanceUrl?: string;
-  /** CreatedDate of the newest post read, from Salesforce's clock. */
+  /** CreatedDate of the newest post read, from Salesforce's clock (ISO). */
   cursor?: string;
+  /** Set when the last check stopped at its page limit: the next one carries on exactly from this post. */
+  resume?: Key;
   /** Feed post ids already read. */
   seen: string[];
   alerts: ProposalAlertRecord[];
+}
+
+interface Key {
+  date: string;
+  id: string;
 }
 
 interface FeedRow {
@@ -64,6 +75,7 @@ let timer: NodeJS.Timeout | null = null;
 let asleep = false;
 /** Which query this org accepts; found on the first check after sign-in. */
 let mode: "opportunityFeed" | "feedItem" | undefined;
+let dealList: { at: number; userId: string; deals: { Id: string; Name?: string; AccountId?: string }[] } | null = null;
 let onChange: ((s: ProposalAlertsState) => void) | null = null;
 let onReveal: ((id: string) => void) | null = null;
 /** Keep shown notifications referenced so their click handlers survive garbage collection. */
@@ -80,6 +92,7 @@ async function load(): Promise<void> {
       userId: parsed.userId,
       instanceUrl: parsed.instanceUrl,
       cursor: parsed.cursor,
+      resume: parsed.resume && typeof parsed.resume.date === "string" && typeof parsed.resume.id === "string" ? parsed.resume : undefined,
       seen: Array.isArray(parsed.seen) ? parsed.seen.filter((s) => typeof s === "string") : [],
       alerts: Array.isArray(parsed.alerts) ? parsed.alerts.filter((a) => a && typeof a.id === "string" && typeof a.lastViewedAt === "string") : [],
     };
@@ -89,17 +102,29 @@ async function load(): Promise<void> {
   loaded = true;
 }
 
-async function save(): Promise<void> {
-  const tmp = `${file()}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(data));
-  await fs.rename(tmp, file());
+let saving: Promise<void> = Promise.resolve();
+let saveSeq = 0;
+/** Writes one at a time, each from its own temp file, so a close and a check can't garble the file. */
+function save(): Promise<void> {
+  const snapshot = JSON.stringify(data);
+  const run = saving
+    .catch(() => undefined)
+    .then(async () => {
+      const tmp = `${file()}.${process.pid}.${++saveSeq}.tmp`;
+      await fs.writeFile(tmp, snapshot);
+      await fs.rename(tmp, file());
+    });
+  saving = run;
+  return run;
 }
 
 export function getProposalAlertsState(): ProposalAlertsState {
   const { contacts } = getState();
   const instance = data.instanceUrl ?? salesforceInstanceUrl();
+  const signedIn = isSalesforceSignedIn();
   return {
-    alerts: data.alerts
+    // Signed out: nothing to call or open, and the next person to sign in may not be you.
+    alerts: (signedIn ? data.alerts : [])
       .filter((a) => !a.dismissedAt)
       .map((a) => ({
         ...a,
@@ -107,7 +132,7 @@ export function getProposalAlertsState(): ProposalAlertsState {
         dealUrl: salesforceRecordUrl(instance, a.id),
       })),
     enabled: enabled(),
-    signedIn: isSalesforceSignedIn(),
+    signedIn,
     lastCheckAt,
     error: lastError,
   };
@@ -120,38 +145,73 @@ function emit(): ProposalAlertsState {
 }
 
 const isId = (v: string) => /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/.test(v);
+const after = (k: Key) => {
+  const at = soqlDateTime(Date.parse(k.date));
+  return `(CreatedDate > ${at} OR (CreatedDate = ${at} AND Id > '${k.id}'))`;
+};
+const keyOf = (r: FeedRow): Key => ({ date: r.CreatedDate, id: r.Id });
+const before = (a: Key, b: Key) => Date.parse(a.date) - Date.parse(b.date) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-/** Your deals' Chatter posts since `since`, oldest first. */
-async function readPosts(userId: string, since: number): Promise<FeedRow[]> {
-  const after = soqlDateTime(since);
+/**
+ * Every post matching `where`, oldest first, a page at a time. Posts are ordered by time then Id, so a
+ * burst of posts in the same second can't stall paging. Stops after MAX_PAGES and says where.
+ */
+async function pageThrough(query: (where: string) => string, start: string): Promise<{ rows: FeedRow[]; stoppedAt?: Key }> {
+  const rows: FeedRow[] = [];
+  let where = start;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const batch = await soql<FeedRow>(query(where));
+    rows.push(...batch);
+    if (batch.length < PAGE) return { rows };
+    where = after(keyOf(batch[batch.length - 1]));
+  }
+  return { rows, stoppedAt: keyOf(rows[rows.length - 1]) };
+}
+
+/** A query Salesforce refused outright (object or field unavailable), not a passing outage or limit. */
+function refused(err: unknown): boolean {
+  const e = err as { status?: number; errorCode?: string } | null;
+  return e?.status === 400 && e.errorCode !== "QUERY_TIMEOUT";
+}
+
+/** Your deals' Chatter posts from `start` (a SOQL condition), oldest first. */
+async function readPosts(userId: string, start: string): Promise<{ rows: FeedRow[]; stoppedAt?: Key }> {
+  const order = `ORDER BY CreatedDate ASC, Id ASC LIMIT ${PAGE}`;
   if (mode !== "feedItem") {
     try {
-      const rows = await soql<FeedRow>(
-        `SELECT Id, ParentId, Parent.Name, Parent.AccountId, Body, IsRichText, CreatedDate FROM OpportunityFeed WHERE Parent.OwnerId = '${userId}' AND Type IN ${POST_TYPES} AND CreatedDate > ${after} ORDER BY CreatedDate ASC LIMIT ${PAGE}`,
+      const r = await pageThrough(
+        (where) => `SELECT Id, ParentId, Parent.Name, Parent.AccountId, Body, IsRichText, CreatedDate FROM OpportunityFeed WHERE Parent.OwnerId = '${userId}' AND Type IN ${POST_TYPES} AND ${where} ${order}`,
+        start,
       );
       mode = "opportunityFeed";
-      return rows;
+      return r;
     } catch (err) {
-      // A network failure says nothing about the query; only fall back when Salesforce refused it.
-      if (mode === "opportunityFeed" || !(err instanceof Error) || err instanceof TypeError || err.name === "TimeoutError" || err.name === "AbortError") throw err;
+      // Only a query Salesforce refuses moves us to the fallback; outages and limits are retried next minute.
+      if (mode === "opportunityFeed" || !refused(err)) throw err;
       console.warn("OpportunityFeed query refused, reading FeedItem instead", err);
     }
   }
   // Some orgs only allow FeedItem with an explicit list of records: your open (or recently closed) deals.
-  const deals = await soql<{ Id: string; Name?: string; AccountId?: string }>(
-    `SELECT Id, Name, AccountId FROM Opportunity WHERE OwnerId = '${userId}' AND (IsClosed = false OR LastModifiedDate = LAST_N_DAYS:30) ORDER BY LastModifiedDate DESC LIMIT 1000`,
-  );
+  if (!dealList || dealList.userId !== userId || Date.now() - dealList.at > DEALS_TTL_MS) {
+    const deals = await soql<{ Id: string; Name?: string; AccountId?: string }>(
+      `SELECT Id, Name, AccountId FROM Opportunity WHERE OwnerId = '${userId}' AND (IsClosed = false OR LastModifiedDate = LAST_N_DAYS:30) ORDER BY LastModifiedDate DESC LIMIT 1000`,
+    );
+    dealList = { at: Date.now(), userId, deals: deals.filter((d) => isId(d.Id)) };
+  }
   mode = "feedItem";
+  const deals = dealList.deals;
   const byId = new Map(deals.map((d) => [d.Id, d]));
   const rows: FeedRow[] = [];
+  let stoppedAt: Key | undefined;
   for (let i = 0; i < deals.length; i += 200) {
     const ids = deals.slice(i, i + 200).map((d) => `'${d.Id}'`).join(",");
-    const page = await soql<FeedRow>(
-      `SELECT Id, ParentId, Body, IsRichText, CreatedDate FROM FeedItem WHERE ParentId IN (${ids}) AND Type IN ${POST_TYPES} AND CreatedDate > ${after} ORDER BY CreatedDate ASC LIMIT ${PAGE}`,
-    );
-    rows.push(...page.map((r) => ({ ...r, Parent: { Name: byId.get(r.ParentId)?.Name, AccountId: byId.get(r.ParentId)?.AccountId } })));
+    const r = await pageThrough((where) => `SELECT Id, ParentId, Body, IsRichText, CreatedDate FROM FeedItem WHERE ParentId IN (${ids}) AND Type IN ${POST_TYPES} AND ${where} ${order}`, start);
+    rows.push(...r.rows.map((row) => ({ ...row, Parent: { Name: byId.get(row.ParentId)?.Name, AccountId: byId.get(row.ParentId)?.AccountId } })));
+    // A group of deals that didn't finish holds every group back to where it stopped, so nothing is skipped.
+    if (r.stoppedAt && (!stoppedAt || before(r.stoppedAt, stoppedAt) < 0)) stoppedAt = r.stoppedAt;
   }
-  return rows.sort((a, b) => a.CreatedDate.localeCompare(b.CreatedDate));
+  rows.sort((a, b) => before(keyOf(a), keyOf(b)));
+  return { rows: stoppedAt ? rows.filter((row) => before(keyOf(row), stoppedAt!) <= 0) : rows, stoppedAt };
 }
 
 function popupsAllowed(now: Date): boolean {
@@ -162,13 +222,12 @@ function popupsAllowed(now: Date): boolean {
 
 function notifyViews(records: ProposalAlertRecord[]): void {
   if (!records.length || !Notification.isSupported()) return;
-  const { contacts } = getState();
-  const who = (a: ProposalAlertRecord) => alertWho(a, matchContact(contacts, { opportunityId: a.id, accountId: a.accountId, client: a.client }));
+  const who = alertWho;
   const [first] = records;
   const n =
     records.length === 1
       ? new Notification({ title: `${who(first)} just opened ${viewLabel(first.viewType)}`, body: [first.business || first.opportunityName, "Click to call or open the deal."].filter(Boolean).join("\n") })
-      : new Notification({ title: `${records.length} clients just opened their offers`, body: `${records.map(who).join(", ")}\nClick to see them.` });
+      : new Notification({ title: `${records.length} clients just opened their offers`, body: `${records.map((a) => who(a)).join(", ")}\nClick to see them.` });
   shown.add(n);
   const forget = () => shown.delete(n);
   n.on("click", () => {
@@ -194,32 +253,40 @@ async function performCheck(): Promise<ProposalAlertsState> {
       data = { userId, instanceUrl, seen: [], alerts: [] };
     }
     data.instanceUrl = instanceUrl ?? data.instanceUrl;
-    const since = data.cursor ? Date.parse(data.cursor) - OVERLAP_MS : now - FIRST_LOOKBACK_MS;
-    const rows = await readPosts(userId, since);
+    // Carry on exactly where a long backlog stopped; otherwise re-read a little behind the newest post.
+    const start = data.resume ? after(data.resume) : `CreatedDate > ${soqlDateTime(data.cursor ? Date.parse(data.cursor) - OVERLAP_MS : now - FIRST_LOOKBACK_MS)}`;
+    const { rows, stoppedAt } = await readPosts(userId, start);
+    // Pop-ups that can't be shown now (do not disturb, after hours) don't use up the deal's hourly pop-up.
+    const canPop = popupsAllowed(new Date(now)) && Notification.isSupported();
     const seen = new Set(data.seen);
     const popped: ProposalAlertRecord[] = [];
     for (const row of rows) {
-      if (!data.cursor || row.CreatedDate > data.cursor) data.cursor = row.CreatedDate;
+      const createdAt = new Date(row.CreatedDate).toISOString();
+      if (!data.cursor || createdAt > data.cursor) data.cursor = createdAt;
       if (seen.has(row.Id)) continue;
       seen.add(row.Id);
       data.seen.push(row.Id);
       const view = parseProposalView(row.Body ?? "", row.IsRichText);
       if (!view) continue;
-      const createdAt = new Date(row.CreatedDate).toISOString();
-      const r = recordView(data.alerts, { ...view, opportunityId: row.ParentId, opportunityName: row.Parent?.Name ?? "", accountId: row.Parent?.AccountId ?? undefined, createdAt }, now);
+      const r = recordView(data.alerts, { ...view, opportunityId: row.ParentId, opportunityName: row.Parent?.Name ?? "", accountId: row.Parent?.AccountId ?? undefined, createdAt }, now, canPop);
       data.alerts = r.alerts;
       if (r.pop) popped.push(r.alerts.find((a) => a.id === row.ParentId)!);
     }
+    data.resume = stoppedAt;
     // No posts at all yet: start the next check from now rather than re-reading the first window forever.
     data.cursor ??= new Date(now - OVERLAP_MS).toISOString();
     data.seen = data.seen.slice(-KEEP_SEEN);
     data.alerts = pruneAlerts(data.alerts, now);
     lastError = undefined;
     lastCheckAt = new Date(now).toISOString();
-    await save();
-    // One pop-up per deal, newest first, in a single notification when several land together.
-    const unique = [...new Map(popped.map((a) => [a.id, a])).values()].reverse();
-    if (popupsAllowed(new Date(now))) notifyViews(unique);
+    // One pop-up per deal, newest first, in a single notification when several land together. Shown
+    // before saving, so a file that can't be written this minute never swallows a pop-up.
+    if (canPop) notifyViews([...new Map(popped.map((a) => [a.id, a])).values()].reverse());
+    try {
+      await save();
+    } catch (err) {
+      console.warn("proposal alerts: couldn't save", err);
+    }
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
     console.warn("proposal alerts check failed", err);
@@ -262,6 +329,7 @@ export async function initProposalAlerts(opts: { onChange: (s: ProposalAlertsSta
 /** Salesforce sign-in changed: find the user again and check now (or show the signed-out state). */
 export function salesforceChangedForProposals(): void {
   mode = undefined;
+  dealList = null;
   if (loaded) void checkProposalViews();
 }
 
