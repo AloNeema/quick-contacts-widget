@@ -24,11 +24,26 @@ export function ProposalAlertCard({ focus, onFocusDone }: { focus?: AlertFocus; 
   const proposals = useContactsStore((s) => s.proposals);
   const contacts = useContactsStore((s) => s.contacts);
   const showToast = useContactsStore((s) => s.showToast);
+  const sf = useContactsStore((s) => s.sf);
   const alerts = proposals.alerts;
   const superseded = Boolean(focus && alerts.some((a) => a.id !== focus.id && (focus.known[a.id] === undefined || a.lastViewedAt > focus.known[a.id])));
   useEffect(() => {
     if (superseded) onFocusDone?.();
   }, [superseded, onFocusDone]);
+  if (proposals.enabled && !proposals.signedIn && sf.configured) {
+    return (
+      <div role="alert" className="alert-error no-drag mx-3 mb-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px]">
+        <span className="min-w-0 flex-1">Salesforce sign-in needed. Proposal alerts are paused.</span>
+        <button
+          type="button"
+          className="shrink-0 rounded-full px-2 py-0.5 font-medium underline"
+          onClick={() => void window.contacts.sfSignIn().catch(() => showToast("Couldn't start Salesforce sign-in.", "error"))}
+        >
+          Sign in
+        </button>
+      </div>
+    );
+  }
   if (!proposals.enabled || !alerts.length) return null;
 
   const focused = focus && !superseded ? alerts.find((a) => a.id === focus.id) : undefined;
