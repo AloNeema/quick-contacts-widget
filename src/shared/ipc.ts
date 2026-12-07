@@ -1,4 +1,4 @@
-import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, PendingCall, ProposalAlertsState, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
+import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, LendersState, PendingCall, ProposalAlertsState, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
 import type { CallLogInput } from "./callLog";
 
 export const IPC = {
@@ -71,6 +71,12 @@ export const IPC = {
   proposalsDismiss: "proposals:dismiss",
   proposalsChanged: "proposals:changed",
   proposalReveal: "proposals:reveal",
+  lendersGet: "lenders:get",
+  lendersOpened: "lenders:opened",
+  lendersRefresh: "lenders:refresh",
+  lendersNudge: "lenders:nudge",
+  lendersSetRep: "lenders:set-rep",
+  lendersChanged: "lenders:changed",
   // main -> renderer
   stateChanged: "state:changed",
   presenceChanged: "presence:changed",
@@ -79,6 +85,9 @@ export const IPC = {
   updateStatusChanged: "update:status-changed",
   sfStatusChanged: "sf:status-changed",
 } as const;
+
+/** The widget's tabs. */
+export type WidgetTab = "contacts" | "clients" | "todos" | "lenders";
 
 export interface DialRequest {
   action: DialAction;
@@ -159,7 +168,16 @@ export interface ContactsApi {
   updateTodos(ids: string[], action: "done" | "undone" | "dismiss" | "restore"): Promise<{ state: TodosState; warning?: string }>;
   replyToTodo(id: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>;
   onTodosChanged(cb: (state: TodosState) => void): () => void;
-  onShowTab(cb: (tab: "contacts" | "clients" | "todos") => void): () => void;
+  onShowTab(cb: (tab: WidgetTab) => void): () => void;
+  /** Lenders tab: your files out with lenders, oldest wait first. */
+  getLenders(): Promise<LendersState>;
+  /** The tab was opened: refreshes when the list is more than a minute old. */
+  lendersOpened(): Promise<LendersState>;
+  refreshLenders(): Promise<LendersState>;
+  /** Open a follow-up email about one file (to that contact, or with no recipient). */
+  nudgeLender(submissionId: string, contactId: string | null, remember: boolean): Promise<{ ok: true; state: LendersState } | { ok: false; error: string }>;
+  setLenderRep(funderId: string, contactId: string | null): Promise<LendersState>;
+  onLendersChanged(cb: (state: LendersState) => void): () => void;
   sfStatus(): Promise<SalesforceStatus>;
   sfSignIn(): Promise<SalesforceStatus>;
   sfSignOut(): Promise<SalesforceStatus>;

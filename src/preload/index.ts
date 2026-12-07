@@ -86,6 +86,16 @@ const api: ContactsApi = {
   sfSignOut: () => ipcRenderer.invoke(IPC.sfSignOut),
   sfSync: () => ipcRenderer.invoke(IPC.sfSync),
   sfDeals: (contactId) => ipcRenderer.invoke(IPC.sfDeals, contactId),
+  getLenders: () => ipcRenderer.invoke(IPC.lendersGet),
+  lendersOpened: () => ipcRenderer.invoke(IPC.lendersOpened),
+  refreshLenders: () => ipcRenderer.invoke(IPC.lendersRefresh),
+  nudgeLender: (submissionId, contactId, remember) => ipcRenderer.invoke(IPC.lendersNudge, submissionId, contactId, remember),
+  setLenderRep: (funderId, contactId) => ipcRenderer.invoke(IPC.lendersSetRep, funderId, contactId),
+  onLendersChanged: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on(IPC.lendersChanged, listener);
+    return () => ipcRenderer.removeListener(IPC.lendersChanged, listener);
+  },
   getProposalAlerts: () => ipcRenderer.invoke(IPC.proposalsGet),
   checkProposalAlerts: () => ipcRenderer.invoke(IPC.proposalsCheck),
   dismissProposalAlerts: (ids) => ipcRenderer.invoke(IPC.proposalsDismiss, ids),

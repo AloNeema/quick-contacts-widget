@@ -399,6 +399,28 @@
   :root[data-theme="light"] .waiting-chip {
     color: rgb(154 52 18);
   }
+  /* Lenders tab: amber means "watch", not an error. */
+  .lender-stale {
+    background: linear-gradient(90deg, rgb(245 158 11 / 0.14), rgb(245 158 11 / 0.02));
+    box-shadow: inset 2px 0 0 rgb(251 191 36 / 0.9);
+  }
+  .stale-chip {
+    color: rgb(253 230 138);
+    background: rgb(245 158 11 / 0.18);
+    box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.35);
+  }
+  .stale-text {
+    color: rgb(252 211 77);
+  }
+  .stale-badge {
+    color: rgb(69 26 3);
+    background: linear-gradient(180deg, #fcd34d, #f59e0b);
+    box-shadow: 0 0 0 2px hsl(var(--glass-bg) / 0.6), 0 2px 8px rgb(245 158 11 / 0.45);
+  }
+  :root[data-theme="light"] .stale-chip,
+  :root[data-theme="light"] .stale-text {
+    color: rgb(146 64 14);
+  }
   .fu-btn {
     display: inline-flex;
     align-items: center;

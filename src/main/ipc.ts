@@ -36,6 +36,7 @@ import { refreshLogos } from "./logos";
 import { addClientContact, openClientEmail, previewClientEmail, contactsChangedForClients, getClientsState, markClient, markClients, markClientsViewed, rescheduleClients, restoreHiddenClients, scanClients } from "./clients";
 import { sfDeals, sfRefreshStatus, sfSignIn, sfSignOut, sfSync } from "./salesforce";
 import { getTodosState, refreshTodos, replyToTodo, salesforceChangedForTodos, setTodoDone, updateTodos } from "./chatter";
+import { contactsChangedForLenders, getLendersState, lendersOpened, nudgeLender, refreshLenders, salesforceChangedForLenders, setLenderRep } from "./lenders";
 import { checkProposalViews, dismissProposalAlerts, getProposalAlertsState, proposalSettingsChanged, salesforceChangedForProposals } from "./proposalAlerts";
 
 const incomingSchema = z.object({
@@ -64,6 +65,7 @@ function notify(): void {
   refreshTrayMenu();
   contactsChangedForClients();
   proposalSettingsChanged();
+  contactsChangedForLenders();
 }
 
 /** Fetch logos for any new company domains in the background, then push the update. */
@@ -198,6 +200,7 @@ export function registerIpc(): void {
       await sfRefreshStatus();
       requestAutoSync();
       if (patch.salesforce.proposalAlerts !== false && prev.salesforce.proposalAlerts === false) void checkProposalViews();
+      if (patch.salesforce.lenderBoard !== false && prev.salesforce.lenderBoard === false) void refreshLenders();
     }
     if (patch.companyLogos === true && !prev.companyLogos) refreshLogosSoon();
     if (patch.clients) rescheduleClients();
@@ -306,14 +309,24 @@ export function registerIpc(): void {
     if (r.signedIn) { void scanClients(); requestAutoSync(); }
     salesforceChangedForTodos();
     salesforceChangedForProposals();
+    salesforceChangedForLenders();
     return r;
   });
   ipcMain.handle(IPC.sfSignOut, async () => {
     const r = await sfSignOut();
     salesforceChangedForTodos();
     salesforceChangedForProposals();
+    salesforceChangedForLenders();
     return r;
   });
+  const sfId = z.string().regex(/^[A-Za-z0-9]{15,18}$/);
+  ipcMain.handle(IPC.lendersGet, () => getLendersState());
+  ipcMain.handle(IPC.lendersOpened, () => lendersOpened());
+  ipcMain.handle(IPC.lendersRefresh, () => refreshLenders());
+  ipcMain.handle(IPC.lendersNudge, (_e, submissionId: unknown, contactId: unknown, remember: unknown) =>
+    nudgeLender(sfId.parse(submissionId), z.string().min(1).max(200).nullable().parse(contactId), z.boolean().parse(remember)),
+  );
+  ipcMain.handle(IPC.lendersSetRep, (_e, funderId: unknown, contactId: unknown) => setLenderRep(sfId.parse(funderId), z.string().min(1).max(200).nullable().parse(contactId)));
   ipcMain.handle(IPC.proposalsGet, () => getProposalAlertsState());
   ipcMain.handle(IPC.proposalsCheck, () => checkProposalViews());
   ipcMain.handle(IPC.proposalsDismiss, (_e, ids: unknown) => dismissProposalAlerts(z.array(z.string().regex(/^[a-zA-Z0-9]{15,18}$/)).max(500).parse(ids)));

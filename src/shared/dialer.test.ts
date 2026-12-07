@@ -35,6 +35,13 @@ describe("schemeOf / mailto / linkedin", () => {
   it("builds mailto and validates", () => {
     expect(buildMailtoUri("Nick@Example.com")).toBe("mailto:Nick@Example.com");
     expect(() => buildMailtoUri("nope")).toThrow();
+    // A prepared draft: names with & # ? + survive, line breaks are CRLF, the address can be left out.
+    expect(buildMailtoUri("rep@lender.com", { subject: "Status check: A&B Co #2? +1", body: "Hi,\nThanks" })).toBe(
+      "mailto:rep@lender.com?subject=Status%20check%3A%20A%26B%20Co%20%232%3F%20%2B1&body=Hi%2C%0D%0AThanks",
+    );
+    expect(buildMailtoUri("", { subject: "Hi" })).toBe("mailto:?subject=Hi");
+    expect(() => buildMailtoUri("", undefined)).toThrow();
+    expect(() => buildMailtoUri("x@y.com", { body: "a".repeat(2000) })).toThrow(/too long/);
   });
   it("only opens https linkedin links", () => {
     expect(buildLinkedinUri("https://www.linkedin.com/in/someone/")).toBe("https://www.linkedin.com/in/someone/");
