@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { DEFAULT_SETTINGS } from "@shared/defaults";
-import type { ClientsState, Contact, M365Status, PendingCall, PresenceMap, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
+import type { ClientsState, Contact, M365Status, PendingCall, PresenceMap, ProposalAlertsState, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
 
 interface ContactsState {
   ready: boolean;
@@ -16,6 +16,7 @@ interface ContactsState {
   clients: ClientsState;
   todos: TodosState;
   pendingCall: PendingCall | null;
+  proposals: ProposalAlertsState;
   toast: { id: number; message: string; tone: "info" | "error" } | null;
   hydrate: () => Promise<void>;
   setContacts: (contacts: Contact[]) => void;
@@ -32,6 +33,7 @@ let unsubscribeSf: (() => void) | null = null;
 let unsubscribeClients: (() => void) | null = null;
 let unsubscribeTodos: (() => void) | null = null;
 let unsubscribeCall: (() => void) | null = null;
+let unsubscribeProposals: (() => void) | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useContactsStore = create<ContactsState>((set, get) => ({
@@ -48,6 +50,7 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
   clients: { items: [], newCount: 0, hiddenCount: 0, scanning: false },
   todos: { items: [], openCount: 0, dismissedCount: 0, signedIn: false, fetching: false },
   pendingCall: null,
+  proposals: { alerts: [], enabled: false, signedIn: false },
   toast: null,
   hydrate: async () => {
     const state = await window.contacts.getState();
@@ -75,6 +78,9 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
     unsubscribeCall?.();
     unsubscribeCall = window.contacts.onPendingCallChanged((pendingCall) => set({ pendingCall }));
     void window.contacts.getPendingCall().then((pendingCall) => set({ pendingCall }));
+    unsubscribeProposals?.();
+    unsubscribeProposals = window.contacts.onProposalAlertsChanged((proposals) => set({ proposals }));
+    void window.contacts.getProposalAlerts().then((proposals) => set({ proposals }));
   },
   setContacts: (contacts) => set({ contacts }),
   setSettings: (settings) => set({ settings }),

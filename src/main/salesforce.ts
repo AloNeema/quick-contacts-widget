@@ -27,6 +27,7 @@ let status: SalesforceStatus = { configured: false, signedIn: false };
 let tokens: Tokens | null = null;
 let notify: ((s: SalesforceStatus) => void) | null = null;
 const dealsCache = new Map<string, SalesforceDeals>();
+let userIdPromise: Promise<string> | null = null;
 
 function tokenPath(): string {
   return path.join(app.getPath("userData"), "salesforce-tokens.bin");
@@ -147,7 +148,8 @@ export async function sfSignIn(): Promise<SalesforceStatus> {
       /* optional */
     }
     await saveTokens(t);
-    // A new sign-in may be another org or user: check its fields again and drop deals read as the last one.
+    // A new sign-in may be another org or user: find the user again, check its fields again and drop deals read as the last one.
+    userIdPromise = null;
     orgShapePromise = null;
     dealsCache.clear();
     return set({ configured: true, signedIn: true, instanceUrl: t.instanceUrl, username: t.username, lastError: undefined });
@@ -167,6 +169,7 @@ export async function sfSignOut(): Promise<SalesforceStatus> {
     }).catch(() => undefined);
   }
   await saveTokens(null);
+  userIdPromise = null;
   orgShapePromise = null; // a different org may sign in next
   dealsCache.clear();
   return sfRefreshStatus();
@@ -209,6 +212,19 @@ export async function sfRequest<T>(pathAndQuery: string, init: RequestInit = {},
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+/** Your Salesforce user Id: the end of the sign-in identity URL, else Chatter's "me". */
+export function salesforceUserId(): Promise<string> {
+  userIdPromise ??= (async () => {
+    const fromIdentity = (await loadTokens())?.idUrl?.split("/").pop();
+    if (fromIdentity && /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/.test(fromIdentity)) return fromIdentity;
+    return (await sfRequest<{ id: string }>("/chatter/users/me")).id;
+  })().catch((err: unknown) => {
+    userIdPromise = null;
+    throw err;
+  });
+  return userIdPromise;
+}
+
 export function salesforceInstanceUrl(): string | undefined {
   return tokens?.instanceUrl;
 }
@@ -223,8 +239,9 @@ export async function soql<T>(query: string, retried = false): Promise<T[]> {
     if (nt) return soql<T>(query, true);
   }
   if (!res.ok) {
-    const body = (await res.json().catch(() => [])) as { message?: string }[];
-    throw new Error(body[0]?.message ?? `Salesforce ${res.status}`);
+    const body = (await res.json().catch(() => [])) as { message?: string; errorCode?: string }[];
+    // Status and Salesforce's error code ride along so callers can tell a refused query from a passing outage.
+    throw Object.assign(new Error(body[0]?.message ?? `Salesforce ${res.status}`), { status: res.status, errorCode: body[0]?.errorCode });
   }
   const data = (await res.json()) as { records: T[]; done: boolean };
   return data.records;

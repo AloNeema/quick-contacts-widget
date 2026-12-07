@@ -1,5 +1,6 @@
 import type { DealOffer, DealSubmission, DealSummary } from "./dealStatus";
 import type { ChatterTodo } from "./chatterTodo";
+import type { ProposalAlertRecord } from "./proposalViews";
 /** Shared data model for the QCF Contacts widget (main, preload and renderer). */
 
 export type DialAction = "call" | "sms";
@@ -157,6 +158,12 @@ export interface SalesforceSettings {
   likeOnDone?: boolean;
   /** After a call from the widget, ask how it went and save it to Salesforce. Absent = on. */
   logCalls?: boolean;
+  /** Watch your deals for the Offer Tool's "Proposal link opened" post. Absent = on. */
+  proposalAlerts?: boolean;
+  /** Pop-ups only Monday to Friday, 8am to 6pm; other alerts wait in the panel. */
+  proposalWorkHoursOnly?: boolean;
+  /** Do not disturb: no pop-ups at all; alerts wait in the panel. */
+  proposalMuted?: boolean;
 }
 
 /** A call placed from the widget that hasn't been logged or dismissed yet. */
@@ -419,6 +426,22 @@ export interface MergeSummary {
 }
 
 /** A Chatter @mention on the To-do tab, with whether you've checked it off. */
+/** A client opened a proposal: one per deal, newest first. */
+export interface ProposalAlert extends ProposalAlertRecord {
+  /** The widget contact to call, when one is on that deal or at that company. */
+  contactId?: string;
+  dealUrl?: string;
+}
+
+export interface ProposalAlertsState {
+  /** Open alerts (closed ones are left out), newest first. */
+  alerts: ProposalAlert[];
+  enabled: boolean;
+  signedIn: boolean;
+  lastCheckAt?: string;
+  error?: string;
+}
+
 export interface TodoItem extends ChatterTodo {
   doneAt?: string;
   authorEmail?: string;

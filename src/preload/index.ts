@@ -86,6 +86,19 @@ const api: ContactsApi = {
   sfSignOut: () => ipcRenderer.invoke(IPC.sfSignOut),
   sfSync: () => ipcRenderer.invoke(IPC.sfSync),
   sfDeals: (contactId) => ipcRenderer.invoke(IPC.sfDeals, contactId),
+  getProposalAlerts: () => ipcRenderer.invoke(IPC.proposalsGet),
+  checkProposalAlerts: () => ipcRenderer.invoke(IPC.proposalsCheck),
+  dismissProposalAlerts: (ids) => ipcRenderer.invoke(IPC.proposalsDismiss, ids),
+  onProposalAlertsChanged: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on(IPC.proposalsChanged, listener);
+    return () => ipcRenderer.removeListener(IPC.proposalsChanged, listener);
+  },
+  onProposalReveal: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, id: string) => cb(id);
+    ipcRenderer.on(IPC.proposalReveal, listener);
+    return () => ipcRenderer.removeListener(IPC.proposalReveal, listener);
+  },
   onSfStatusChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
     ipcRenderer.on(IPC.sfStatusChanged, listener);

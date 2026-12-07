@@ -10,6 +10,7 @@ import { useContactsStore } from "@renderer/store/useContacts";
 export function SalesforceSettings() {
   const sf = useContactsStore((s) => s.settings.salesforce);
   const status = useContactsStore((s) => s.sf);
+  const proposals = useContactsStore((s) => s.proposals);
   const contacts = useContactsStore((s) => s.contacts);
   const updateSettings = useContactsStore((s) => s.updateSettings);
   const setContacts = useContactsStore((s) => s.setContacts);
@@ -124,6 +125,34 @@ export function SalesforceSettings() {
           </div>
           <Switch checked={sf.likeOnDone === true} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, likeOnDone: v } })} />
         </div>
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <Label className="text-sm">Tell me when a client opens a proposal</Label>
+            <p className="mt-1 text-xs text-muted-foreground">
+              The Offer Tool posts &ldquo;Proposal link opened&rdquo; in Chatter on the deal each time a client opens their link. The widget checks your deals every minute while you&apos;re at your computer, pops up a notice with the client&apos;s name and shows a card with Call and Open deal. At most one pop-up per deal per hour. Only proposals sent from a Salesforce deal you own are covered.
+              {sf.proposalAlerts !== false && status.signedIn && proposals.error ? <span className="mt-1 block text-destructive">Last check failed: {proposals.error}</span> : null}
+            </p>
+          </div>
+          <Switch checked={sf.proposalAlerts !== false} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, proposalAlerts: v } })} />
+        </div>
+        {sf.proposalAlerts !== false ? (
+          <>
+            <div className="flex items-start justify-between gap-6 pl-4">
+              <div>
+                <Label className="text-sm">Pop-ups only during work hours</Label>
+                <p className="mt-1 text-xs text-muted-foreground">Monday to Friday, 8am to 6pm on this computer&apos;s clock. Opens outside those hours wait in the panel.</p>
+              </div>
+              <Switch checked={sf.proposalWorkHoursOnly === true} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, proposalWorkHoursOnly: v } })} />
+            </div>
+            <div className="flex items-start justify-between gap-6 pl-4">
+              <div>
+                <Label className="text-sm">Do not disturb</Label>
+                <p className="mt-1 text-xs text-muted-foreground">No pop-ups. Alerts still wait in the panel, with a count on the docked strip. Also in the tray menu.</p>
+              </div>
+              <Switch checked={sf.proposalMuted === true} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, proposalMuted: v } })} />
+            </div>
+          </>
+        ) : null}
         <p className="text-xs text-muted-foreground">
           Tokens are stored encrypted on this PC. The widget only writes to Salesforce when you ask it to: a call you log, a Chatter reply you send from the To-do tab, or a like if that setting is on. It never edits existing records.
         </p>

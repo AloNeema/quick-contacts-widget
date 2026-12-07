@@ -36,6 +36,7 @@ import { refreshLogos } from "./logos";
 import { addClientContact, openClientEmail, previewClientEmail, contactsChangedForClients, getClientsState, markClient, markClients, markClientsViewed, rescheduleClients, restoreHiddenClients, scanClients } from "./clients";
 import { sfDeals, sfRefreshStatus, sfSignIn, sfSignOut, sfSync } from "./salesforce";
 import { getTodosState, refreshTodos, replyToTodo, salesforceChangedForTodos, setTodoDone, updateTodos } from "./chatter";
+import { checkProposalViews, dismissProposalAlerts, getProposalAlertsState, proposalSettingsChanged, salesforceChangedForProposals } from "./proposalAlerts";
 
 const incomingSchema = z.object({
   name: z.string().min(1),
@@ -62,6 +63,7 @@ function notify(): void {
   broadcast(IPC.stateChanged, { settings: s.settings, contacts: s.contacts });
   refreshTrayMenu();
   contactsChangedForClients();
+  proposalSettingsChanged();
 }
 
 /** Fetch logos for any new company domains in the background, then push the update. */
@@ -192,7 +194,11 @@ export function registerIpc(): void {
     if (patch.autoUpdate !== undefined) rescheduleUpdates();
     if (patch.dock && (patch.dock.enabled !== prev.dock.enabled || patch.dock.side !== prev.dock.side || patch.dock.reserveSpace !== prev.dock.reserveSpace)) applyDockLayout(false);
     if (patch.alwaysOnTop !== undefined && next.dock.enabled) getWidgetWindow()?.setAlwaysOnTop(true, "normal");
-    if (patch.salesforce) { await sfRefreshStatus(); requestAutoSync(); }
+    if (patch.salesforce) {
+      await sfRefreshStatus();
+      requestAutoSync();
+      if (patch.salesforce.proposalAlerts !== false && prev.salesforce.proposalAlerts === false) void checkProposalViews();
+    }
     if (patch.companyLogos === true && !prev.companyLogos) refreshLogosSoon();
     if (patch.clients) rescheduleClients();
     if (patch.m365) {
@@ -299,13 +305,18 @@ export function registerIpc(): void {
     const r = await sfSignIn();
     if (r.signedIn) { void scanClients(); requestAutoSync(); }
     salesforceChangedForTodos();
+    salesforceChangedForProposals();
     return r;
   });
   ipcMain.handle(IPC.sfSignOut, async () => {
     const r = await sfSignOut();
     salesforceChangedForTodos();
+    salesforceChangedForProposals();
     return r;
   });
+  ipcMain.handle(IPC.proposalsGet, () => getProposalAlertsState());
+  ipcMain.handle(IPC.proposalsCheck, () => checkProposalViews());
+  ipcMain.handle(IPC.proposalsDismiss, (_e, ids: unknown) => dismissProposalAlerts(z.array(z.string().regex(/^[a-zA-Z0-9]{15,18}$/)).max(500).parse(ids)));
   ipcMain.handle(IPC.todosGet, () => getTodosState());
   ipcMain.handle(IPC.todosRefresh, () => refreshTodos());
   ipcMain.handle(IPC.todosSetDone, (_e, id: unknown, done: unknown) => setTodoDone(z.string().min(1).max(64).parse(id), z.boolean().parse(done)));
