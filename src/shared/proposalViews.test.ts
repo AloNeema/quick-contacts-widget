@@ -107,6 +107,10 @@ describe("alerts", () => {
     expect(matchContact(contacts, { opportunityId: "006Q", accountId: "001Q" })).toBeUndefined();
     expect(matchContact(contacts, { opportunityId: "006Q", accountId: "001A", client: "Rob Kessler" })).toBeUndefined(); // not a stranger at the company
     expect(matchContact(contacts, { opportunityId: "006A", accountId: "001A", client: "Robert K" })?.id).toBe("3"); // the deal's contact
+    // The client added by hand (not linked to Salesforce) is found by exact name, if only one has it.
+    const rob = mk("9", "Rob Kessler", undefined, "+13125550199");
+    expect(matchContact([...contacts, rob], { opportunityId: "006A", accountId: "001A", client: "rob  kessler" })?.id).toBe("9");
+    expect(matchContact([...contacts, rob, { ...rob, id: "10" }], { opportunityId: "006A", accountId: "001A", client: "Rob Kessler" })?.id).toBe("3");
   });
 
   it("small helpers", () => {

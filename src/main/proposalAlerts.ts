@@ -35,9 +35,17 @@ const FIRST_LOOKBACK_MS = 15 * 60_000;
 const PAGE = 200;
 /** Pages read per check; a bigger backlog carries on from where it stopped at the next check. */
 const MAX_PAGES = 10;
-const KEEP_SEEN = 3000;
-/** FeedItem fallback: how long the list of your deals is reused before it's read again. */
-const DEALS_TTL_MS = 5 * 60_000;
+/** Once the newest post is this old, no late post can still land behind it: stop re-reading the overlap. */
+const QUIET_AFTER_MS = OVERLAP_MS + 5 * 60_000;
+/** Safety cap on remembered post ids (normally only the last few minutes' worth are kept). */
+const SEEN_CAP = 50_000;
+/**
+ * FeedItem fallback: how long the list of your deals is reused. Kept shorter than the overlap minus one
+ * check, so a deal that becomes yours is read from before its first post.
+ */
+const DEALS_TTL_MS = OVERLAP_MS - POLL_MS;
+/** After a failed save, try again this soon. */
+const SAVE_RETRY_MS = 15_000;
 const POST_TYPES = "('TextPost', 'LinkPost')";
 
 interface Saved {
@@ -48,8 +56,10 @@ interface Saved {
   cursor?: string;
   /** Set when the last check stopped at its page limit: the next one carries on exactly from this post. */
   resume?: Key;
-  /** Feed post ids already read. */
-  seen: string[];
+  /** The newest post read (time and Id): once things are quiet, checks carry on from just after it. */
+  newest?: Key;
+  /** Post id -> its CreatedDate, for every post the overlap could still return. */
+  seen: Record<string, string>;
   alerts: ProposalAlertRecord[];
 }
 
@@ -67,9 +77,11 @@ interface FeedRow {
   Parent?: { Name?: string; AccountId?: string } | null;
 }
 
-let data: Saved = { seen: [], alerts: [] };
+let data: Saved = { seen: {}, alerts: [] };
 let loaded = false;
 let lastError: string | undefined;
+let saveError: string | undefined;
+let saveRetry: NodeJS.Timeout | null = null;
 let lastCheckAt: string | undefined;
 let timer: NodeJS.Timeout | null = null;
 let asleep = false;
@@ -87,13 +99,19 @@ const enabled = () => getState().settings.salesforce.proposalAlerts !== false;
 async function load(): Promise<void> {
   if (loaded) return;
   try {
-    const parsed = JSON.parse(await fs.readFile(file(), "utf8")) as Partial<Saved>;
+    const parsed = JSON.parse(await fs.readFile(file(), "utf8")) as Omit<Partial<Saved>, "seen"> & { seen?: unknown };
+    const isKey = (k: unknown): k is Key => Boolean(k && typeof (k as Key).date === "string" && typeof (k as Key).id === "string");
+    // Older files kept a plain list of ids; date them at the cursor so they're kept for one more window.
+    const seen: Record<string, string> = {};
+    if (Array.isArray(parsed.seen)) for (const id of parsed.seen) if (typeof id === "string") seen[id] = parsed.cursor ?? new Date().toISOString();
+    if (parsed.seen && typeof parsed.seen === "object" && !Array.isArray(parsed.seen)) for (const [id, at] of Object.entries(parsed.seen)) if (typeof at === "string") seen[id] = at;
     data = {
       userId: parsed.userId,
       instanceUrl: parsed.instanceUrl,
       cursor: parsed.cursor,
-      resume: parsed.resume && typeof parsed.resume.date === "string" && typeof parsed.resume.id === "string" ? parsed.resume : undefined,
-      seen: Array.isArray(parsed.seen) ? parsed.seen.filter((s) => typeof s === "string") : [],
+      resume: isKey(parsed.resume) ? parsed.resume : undefined,
+      newest: isKey(parsed.newest) ? parsed.newest : undefined,
+      seen,
       alerts: Array.isArray(parsed.alerts) ? parsed.alerts.filter((a) => a && typeof a.id === "string" && typeof a.lastViewedAt === "string") : [],
     };
   } catch {
@@ -104,16 +122,35 @@ async function load(): Promise<void> {
 
 let saving: Promise<void> = Promise.resolve();
 let saveSeq = 0;
-/** Writes one at a time, each from its own temp file, so a close and a check can't garble the file. */
+/**
+ * Writes one at a time through a temp file, so a close and a check can't garble the file. A failed
+ * write is retried shortly (with whatever is newest by then) and shown in Settings until it works.
+ */
 function save(): Promise<void> {
-  const snapshot = JSON.stringify(data);
   const run = saving
     .catch(() => undefined)
     .then(async () => {
       const tmp = `${file()}.${process.pid}.${++saveSeq}.tmp`;
-      await fs.writeFile(tmp, snapshot);
-      await fs.rename(tmp, file());
-    });
+      try {
+        await fs.writeFile(tmp, JSON.stringify(data));
+        await fs.rename(tmp, file());
+      } finally {
+        await fs.rm(tmp, { force: true }).catch(() => undefined);
+      }
+    })
+    .then(
+      () => {
+        saveError = undefined;
+      },
+      (err: unknown) => {
+        saveError = err instanceof Error ? err.message : String(err);
+        console.warn("proposal alerts: couldn't save", err);
+        saveRetry ??= setTimeout(() => {
+          saveRetry = null;
+          void save().then(emit);
+        }, SAVE_RETRY_MS);
+      },
+    );
   saving = run;
   return run;
 }
@@ -134,7 +171,7 @@ export function getProposalAlertsState(): ProposalAlertsState {
     enabled: enabled(),
     signedIn,
     lastCheckAt,
-    error: lastError,
+    error: lastError ?? (saveError ? `Couldn't save alert history: ${saveError}` : undefined),
   };
 }
 
@@ -250,22 +287,27 @@ async function performCheck(): Promise<ProposalAlertsState> {
     if (!isId(userId)) throw new Error("Couldn't read your Salesforce user.");
     if (data.userId !== userId || (instanceUrl && data.instanceUrl && data.instanceUrl !== instanceUrl)) {
       // A different person or org signed in: their alerts start fresh.
-      data = { userId, instanceUrl, seen: [], alerts: [] };
+      data = { userId, instanceUrl, seen: {}, alerts: [] };
     }
     data.instanceUrl = instanceUrl ?? data.instanceUrl;
-    // Carry on exactly where a long backlog stopped; otherwise re-read a little behind the newest post.
-    const start = data.resume ? after(data.resume) : `CreatedDate > ${soqlDateTime(data.cursor ? Date.parse(data.cursor) - OVERLAP_MS : now - FIRST_LOOKBACK_MS)}`;
+    // Carry on exactly where a long backlog stopped. Otherwise re-read a little behind the newest post,
+    // until it's old enough that nothing can still land behind it; then carry on from just after it.
+    const quiet = data.newest && data.cursor && now - Date.parse(data.cursor) > QUIET_AFTER_MS;
+    const start = data.resume
+      ? after(data.resume)
+      : quiet
+        ? after(data.newest!)
+        : `CreatedDate > ${soqlDateTime(data.cursor ? Date.parse(data.cursor) - OVERLAP_MS : now - FIRST_LOOKBACK_MS)}`;
     const { rows, stoppedAt } = await readPosts(userId, start);
     // Pop-ups that can't be shown now (do not disturb, after hours) don't use up the deal's hourly pop-up.
     const canPop = popupsAllowed(new Date(now)) && Notification.isSupported();
-    const seen = new Set(data.seen);
     const popped: ProposalAlertRecord[] = [];
     for (const row of rows) {
       const createdAt = new Date(row.CreatedDate).toISOString();
       if (!data.cursor || createdAt > data.cursor) data.cursor = createdAt;
-      if (seen.has(row.Id)) continue;
-      seen.add(row.Id);
-      data.seen.push(row.Id);
+      if (!data.newest || before(keyOf(row), data.newest) > 0) data.newest = keyOf(row);
+      if (data.seen[row.Id]) continue;
+      data.seen[row.Id] = createdAt;
       const view = parseProposalView(row.Body ?? "", row.IsRichText);
       if (!view) continue;
       const r = recordView(data.alerts, { ...view, opportunityId: row.ParentId, opportunityName: row.Parent?.Name ?? "", accountId: row.Parent?.AccountId ?? undefined, createdAt }, now, canPop);
@@ -275,18 +317,21 @@ async function performCheck(): Promise<ProposalAlertsState> {
     data.resume = stoppedAt;
     // No posts at all yet: start the next check from now rather than re-reading the first window forever.
     data.cursor ??= new Date(now - OVERLAP_MS).toISOString();
-    data.seen = data.seen.slice(-KEEP_SEEN);
+    // Remember exactly the posts the next overlap re-read can return, so none is counted twice.
+    const floor = Date.parse(soqlDateTime(Date.parse(data.cursor) - OVERLAP_MS));
+    let kept = Object.entries(data.seen).filter(([, at]) => Date.parse(at) >= floor);
+    if (kept.length > SEEN_CAP) {
+      console.warn(`proposal alerts: ${kept.length} posts in the overlap window, keeping the newest ${SEEN_CAP}`);
+      kept = kept.sort((a, b) => a[1].localeCompare(b[1])).slice(-SEEN_CAP);
+    }
+    data.seen = Object.fromEntries(kept);
     data.alerts = pruneAlerts(data.alerts, now);
     lastError = undefined;
     lastCheckAt = new Date(now).toISOString();
     // One pop-up per deal, newest first, in a single notification when several land together. Shown
     // before saving, so a file that can't be written this minute never swallows a pop-up.
     if (canPop) notifyViews([...new Map(popped.map((a) => [a.id, a])).values()].reverse());
-    try {
-      await save();
-    } catch (err) {
-      console.warn("proposal alerts: couldn't save", err);
-    }
+    await save(); // never throws: a failed save is retried and shown in Settings
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
     console.warn("proposal alerts check failed", err);
@@ -300,7 +345,7 @@ export const checkProposalViews = singleFlight(performCheck);
 export async function dismissProposalAlerts(ids: string[]): Promise<ProposalAlertsState> {
   await load();
   data.alerts = dismissAlerts(data.alerts, ids, Date.now());
-  await save();
+  await save(); // closed in memory either way; a failed save is retried
   return emit();
 }
 

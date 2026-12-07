@@ -80,21 +80,32 @@ export function viewLabel(t: ViewType): string {
   return t === "line_of_credit" ? "the line of credit offer" : t === "funding_menu" ? "the funding menu" : t === "document_request" ? "the document request" : "the proposal";
 }
 
+/** Lower-case, single-spaced: how names are compared. */
+export const normalName = (s: string | undefined) => (s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
 /**
- * Who to call: someone named like the client (on the deal, then at the company), else a widget
- * contact on that deal. Only when the post names nobody, anyone at that company. Contacts with a
- * phone win each tier.
+ * Who to call: someone named like the client (on the deal, then at the company, then the one contact
+ * anywhere with exactly that name), else a widget contact on that deal. Only when the post names
+ * nobody, anyone at that company. Contacts with a phone win each tier.
  */
 export function matchContact(contacts: Contact[], deal: { opportunityId: string; accountId?: string; client?: string }): Contact | undefined {
   const onDeal = contacts.filter((c) => c.sf?.topDeal?.id === deal.opportunityId);
   const atAccount = deal.accountId ? contacts.filter((c) => !onDeal.includes(c) && c.sf?.kind === "contact" && c.sf.accountId === deal.accountId) : [];
-  const name = deal.client?.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
-  const full = (c: Contact) => c.name.trim().toLowerCase().replace(/\s+/g, " ");
+  const name = normalName(deal.client);
+  const full = (c: Contact) => normalName(c.name);
   const first = (s: string) => s.split(" ")[0];
   const hasPhone = (c: Contact) => Boolean(c.phone || c.mobilePhone);
   const pick = (list: Contact[]) => list.find(hasPhone) ?? list[0];
+  const sameNameAnywhere = name ? contacts.filter((c) => full(c) === name) : [];
   const tiers = name
-    ? [onDeal.filter((c) => full(c) === name), atAccount.filter((c) => full(c) === name), onDeal.filter((c) => first(full(c)) === first(name)), atAccount.filter((c) => first(full(c)) === first(name)), onDeal]
+    ? [
+        onDeal.filter((c) => full(c) === name),
+        atAccount.filter((c) => full(c) === name),
+        sameNameAnywhere.length === 1 ? sameNameAnywhere : [],
+        onDeal.filter((c) => first(full(c)) === first(name)),
+        atAccount.filter((c) => first(full(c)) === first(name)),
+        onDeal,
+      ]
     : [onDeal, atAccount];
   for (const tier of tiers) if (tier.length) return pick(tier);
   return undefined;

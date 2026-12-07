@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,6 +232,58 @@ describe("proposal alerts", () => {
     s = await mod.checkProposalViews();
     expect(s.alerts.map((a) => a.id).sort()).toEqual([DEAL, OTHER_DEAL].sort());
     expect(queries.filter((q) => q.includes("FROM Opportunity ")).length).toBe(1); // deal list reused
+  });
+
+  it("FeedItem: a deal that becomes yours is read from before its first post", async () => {
+    refuseOpportunityFeed = refusal("not supported");
+    await mod.checkProposalViews(); // reads (and caches) the deal list: BrightPath only
+    // 20 s later a deal is assigned to you; 10 s after that its client opens the proposal.
+    opportunities = [...opportunities, { Id: OTHER_DEAL, Name: "Northside - LOC", AccountId: "0015g00000ZzZzZAAV" }];
+    posts = [opened("0D5zRob", -0.5, { deal: OTHER_DEAL, client: "Rob Kessler" }), { ...opened("0D5note", -4), Body: "note" }];
+    for (let m = 1; m <= 7; m++) {
+      vi.setSystemTime(NOW + m * 60_000);
+      await mod.checkProposalViews();
+    }
+    expect(mod.getProposalAlertsState().alerts.map((a) => a.id)).toContain(OTHER_DEAL);
+  });
+
+  it("counts an open once even when thousands of posts share its second", async () => {
+    posts = [...Array.from({ length: 3500 }, (_, i) => ({ ...opened(`0D5n${String(i).padStart(5, "0")}`, 2), Body: "note" })), opened("0D5aView", 2)]; // the open sorts first, so it is the oldest id remembered
+    for (let m = 0; m < 12; m++) {
+      vi.setSystemTime(NOW + m * 60_000);
+      await mod.checkProposalViews();
+    }
+    expect(mod.getProposalAlertsState().alerts[0].views).toBe(1);
+  });
+
+  it("stops re-reading a burst once nothing more can land behind it", async () => {
+    posts = Array.from({ length: 2500 }, (_, i) => ({ ...opened(`0D5n${String(i).padStart(5, "0")}`, 1), Body: "note" }));
+    const perCheck: number[] = [];
+    for (let m = 0; m < 15; m++) {
+      vi.setSystemTime(NOW + m * 60_000);
+      const before = queries.length;
+      await mod.checkProposalViews();
+      perCheck.push(queries.length - before);
+    }
+    expect(perCheck.slice(-5)).toEqual([1, 1, 1, 1, 1]);
+    // …and a new open after the quiet spell is still found.
+    vi.setSystemTime(NOW + 15 * 60_000);
+    posts.push(opened("0D5zView", -14.5));
+    expect((await mod.checkProposalViews()).alerts).toHaveLength(1);
+  });
+
+  it("shows a save failure, retries it, and leaves no temp files behind", async () => {
+    const real = dir;
+    dir = path.join(real, "not-yet");
+    posts = [opened("0D5A", 1)];
+    let s = await mod.checkProposalViews();
+    expect(notifications).toHaveLength(1);
+    expect(s.error).toMatch(/Couldn't save alert history/);
+    expect((await mod.dismissProposalAlerts([])).alerts).toEqual([]); // closing still works
+    mkdirSync(dir);
+    await vi.advanceTimersByTimeAsync(16_000); // the retry
+    await vi.waitFor(() => expect(mod.getProposalAlertsState().error).toBeUndefined());
+    expect(readdirSync(dir)).toEqual(["proposal-alerts.json"]);
   });
 
   it("closing an alert hides it until the client opens it again; a new user starts fresh", async () => {
