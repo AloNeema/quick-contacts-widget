@@ -153,6 +153,45 @@ export function SalesforceSettings() {
             </div>
           </>
         ) : null}
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <Label className="text-sm">Lenders tab</Label>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Every file you have out with a lender on your open deals, oldest wait first: the MCA app&apos;s lender submissions, read the way the Offer Tool&apos;s War Room reads them. Files still with the lender turn amber when they wait too long, and Nudge opens a follow-up email to the lender&apos;s rep for you to send. Reps come from contacts in a &ldquo;Lenders&rdquo; group. Refreshed every 5 minutes.
+            </p>
+          </div>
+          <Switch checked={sf.lenderBoard !== false} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, lenderBoard: v } })} />
+        </div>
+        {sf.lenderBoard !== false ? (
+          <div className="flex flex-wrap items-center gap-2 pl-4 text-sm">
+            <Label htmlFor="lender-stale-days" className="text-sm">
+              Amber after
+            </Label>
+            <Input
+              id="lender-stale-days"
+              type="number"
+              min={1}
+              max={30}
+              className="h-8 w-16"
+              defaultValue={sf.lenderStaleDays ?? 2}
+              key={sf.lenderStaleDays ?? 2}
+              onBlur={(e) => {
+                const n = Math.min(30, Math.max(1, Math.round(Number(e.target.value) || 2)));
+                e.target.value = String(n);
+                if (n !== (sf.lenderStaleDays ?? 2)) void updateSettings({ salesforce: { ...sf, lenderStaleDays: n } });
+              }}
+            />
+            <select
+              aria-label="Count days as"
+              className="h-8 rounded-md border bg-background px-2 text-sm"
+              value={sf.lenderDayMode ?? "business"}
+              onChange={(e) => void updateSettings({ salesforce: { ...sf, lenderDayMode: e.target.value === "calendar" ? "calendar" : "business" } })}
+            >
+              <option value="business">business days (skip weekends and bank holidays)</option>
+              <option value="calendar">days (every day counts)</option>
+            </select>
+          </div>
+        ) : null}
         <p className="text-xs text-muted-foreground">
           Tokens are stored encrypted on this PC. The widget only writes to Salesforce when you ask it to: a call you log, a Chatter reply you send from the To-do tab, or a like if that setting is on. It never edits existing records.
         </p>

@@ -2,7 +2,7 @@ import { app, Menu, Tray } from "electron";
 import { trayIcon } from "./icons";
 import { getState, patchSettings } from "./store";
 import { createSettingsWindow, getWidgetWindow, toggleWidgetVisibility, broadcast } from "./windows";
-import { IPC } from "@shared/ipc";
+import { IPC, type WidgetTab } from "@shared/ipc";
 
 let tray: Tray | null = null;
 
@@ -17,6 +17,22 @@ export function createTray(): Tray {
 }
 
 let badge = 0;
+let lendersWaiting = 0;
+
+/** Files waiting on a lender too long: a menu item that opens the Lenders tab. */
+export function setTrayLenders(count: number): void {
+  if (count === lendersWaiting) return;
+  lendersWaiting = count;
+  refreshTrayMenu();
+}
+
+function showTab(tab: WidgetTab): void {
+  const w = getWidgetWindow();
+  if (!w) return;
+  w.show();
+  w.focus();
+  w.webContents.send(IPC.widgetShowTab, tab);
+}
 
 /** New-client count: tooltip everywhere, number next to the menu-bar icon on macOS. */
 export function setTrayBadge(count: number): void {
@@ -39,14 +55,15 @@ export function refreshTrayMenu(): void {
       ? [
           {
             label: `${badge} new client${badge === 1 ? "" : "s"}`,
-            click: () => {
-              const w = getWidgetWindow();
-              if (w) {
-                w.show();
-                w.focus();
-                w.webContents.send("widget:show-tab", "clients");
-              }
-            },
+            click: () => showTab("clients"),
+          },
+        ]
+      : []),
+    ...(lendersWaiting
+      ? [
+          {
+            label: `${lendersWaiting} lender file${lendersWaiting === 1 ? "" : "s"} waiting too long`,
+            click: () => showTab("lenders"),
           },
         ]
       : []),

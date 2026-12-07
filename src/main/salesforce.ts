@@ -16,6 +16,7 @@ import { applySyncChanges } from "@shared/merge";
 import { singleFlight } from "@shared/autoSync";
 import { OFFER_FIELDS, SUBMISSION_FIELDS, byDeal, offerFromRow, submissionFromRow, summarizeDeal, type DealOffer, type DealSubmission } from "@shared/dealStatus";
 import type { Contact, SalesforceDeal, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, SalesforceRecordLink } from "@shared/types";
+import type { BoardOpportunity, BoardSubmission } from "@shared/lenderBoard";
 import { getState, setContacts } from "./store";
 
 const API = "v60.0";
@@ -262,8 +263,8 @@ async function soqlAll<T>(query: string): Promise<T[]> {
       if (nt) res = await get(nt.accessToken);
     }
     if (!res.ok) {
-      const body = (await res.json().catch(() => [])) as { message?: string }[];
-      throw new Error(body[0]?.message ?? `Salesforce ${res.status}`);
+      const body = (await res.json().catch(() => [])) as { message?: string; errorCode?: string }[];
+      throw Object.assign(new Error(body[0]?.message ?? `Salesforce ${res.status}`), { status: res.status, errorCode: body[0]?.errorCode });
     }
     const data = (await res.json()) as { records: T[]; done: boolean; nextRecordsUrl?: string };
     out.push(...data.records);
@@ -505,4 +506,58 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
   // A failed read is not cached, so opening the row again retries it.
   if (cacheable && !result.error && !result.lenderError) dealsCache.set(contactId, result);
   return result;
+}
+
+// --- Lender board: every open lender submission on your deals, in three queries however many deals you have ---
+
+export type LenderBoardRead =
+  | { kind: "ok"; opps: BoardOpportunity[]; subs: BoardSubmission[]; offers: DealOffer[]; offersAvailable: boolean }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "error"; message: string; rateLimited: boolean };
+
+/** More open lender files than this is more than a person's board; say so rather than show part of it. */
+const BOARD_MAX = 5000;
+const OFFER_CHUNK = 100;
+
+export async function readLenderBoard(userId: string): Promise<LenderBoardRead> {
+  if (!/^005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(userId)) return { kind: "error", message: "Couldn't read your Salesforce user.", rateLimited: false };
+  const shape = await orgShape();
+  if (!shape.known) return { kind: "error", message: "Couldn't check your Salesforce setup just now.", rateLimited: false };
+  if (!shape.submissions) return { kind: "unavailable", reason: "Your Salesforce doesn't have lender submissions (the MCA app), or you can't see them." };
+  const mine = `OwnerId = ${soqlStr(userId)} AND IsClosed = false`;
+  try {
+    const oppQuery = (extra: string) => soqlAll<SfOpp & { Account?: { Name?: string } | null }>(`SELECT Id, Name, StageName, Account.Name${extra} FROM Opportunity WHERE ${mine}`);
+    let oppRows;
+    try {
+      oppRows = await oppQuery(shape.substage ? ", Approval_Substage__c" : "");
+    } catch (err) {
+      if (!shape.substage || !/Approval_Substage__c/.test(err instanceof Error ? err.message : String(err))) throw err;
+      orgShapePromise = null;
+      oppRows = await oppQuery("");
+    }
+    const opps: BoardOpportunity[] = oppRows.map((o) => ({ id: o.Id, name: o.Name, stage: o.StageName, substage: o.Approval_Substage__c ?? undefined, accountName: o.Account?.Name ?? undefined }));
+    // A semi-join on the deal lookup: only fields the War Room already reads, whatever the relationship is called.
+    const subRows = await soqlAll<Record<string, unknown>>(
+      `SELECT ${SUBMISSION_FIELDS}, CreatedDate FROM McaApp__Submission__c WHERE McaApp__Opportunity__c IN (SELECT Id FROM Opportunity WHERE ${mine}) AND (McaApp__Status__c = null OR McaApp__Status__c NOT IN ('Declined', 'Funded', 'Closed')) ORDER BY McaApp__Date_Submitted__c ASC NULLS LAST, Id ASC`,
+    );
+    if (subRows.length > BOARD_MAX) return { kind: "error", message: `You have more than ${BOARD_MAX.toLocaleString()} open lender files; the board can't show them all.`, rateLimited: false };
+    const subs: BoardSubmission[] = subRows.map((r) => ({ ...submissionFromRow(r), opportunityId: String(r.McaApp__Opportunity__c ?? ""), createdAt: typeof r.CreatedDate === "string" ? r.CreatedDate : undefined }));
+    // Offers only matter on approved files (an offer on any other file is never shown as terms).
+    const approvedIds = subs.filter((x) => x.status === "Approved" || x.status === "Contracts").map((x) => x.id).filter((id) => /^[A-Za-z0-9]{15,18}$/.test(id));
+    const offers: DealOffer[] = [];
+    if (shape.offers) {
+      for (let i = 0; i < approvedIds.length; i += OFFER_CHUNK) {
+        const list = approvedIds.slice(i, i + OFFER_CHUNK).map(soqlStr).join(",");
+        offers.push(...(await soqlAll<Record<string, unknown>>(`SELECT ${OFFER_FIELDS} FROM McaApp__Offer__c WHERE McaApp__Submission__c IN (${list}) ORDER BY CreatedDate DESC`)).map(offerFromRow));
+      }
+    }
+    return { kind: "ok", opps, subs, offers, offersAvailable: shape.offers };
+  } catch (err) {
+    const e = err as { message?: string; status?: number; errorCode?: string };
+    const message = e?.message ?? String(err);
+    orgShapePromise = null; // check the org again next time: access may have changed
+    // An object or field you can't see won't come back on a retry: say the board isn't available, never "nothing waiting".
+    if (GONE.test(message)) return { kind: "unavailable", reason: `Salesforce refused the lender submissions query: ${message}` };
+    return { kind: "error", message, rateLimited: e?.errorCode === "REQUEST_LIMIT_EXCEEDED" || /REQUEST_LIMIT_EXCEEDED|TotalRequests Limit/i.test(message) };
+  }
 }

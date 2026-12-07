@@ -18,7 +18,8 @@ import { refreshLogos } from "./logos";
 import { initClients } from "./clients";
 import { initTodos } from "./chatter";
 import { initProposalAlerts } from "./proposalAlerts";
-import { setTrayBadge } from "./tray";
+import { initLenders } from "./lenders";
+import { setTrayBadge, setTrayLenders } from "./tray";
 import { broadcast } from "./windows";
 import { IPC } from "@shared/ipc";
 import { applyPendingRestore, automaticBackup } from "./backup";
@@ -63,6 +64,10 @@ if (!gotLock) {
     initUpdater((s) => broadcast(IPC.updateStatusChanged, s));
     initSalesforce((s) => broadcast(IPC.sfStatusChanged, s));
     void initTodos((s) => broadcast(IPC.todosChanged, s));
+    void initLenders((s) => {
+      broadcast(IPC.lendersChanged, s);
+      setTrayLenders(s.staleCount);
+    });
     void initProposalAlerts({
       onChange: (s) => broadcast(IPC.proposalsChanged, s),
       // Clicking the pop-up shows the widget (opening the docked strip) on that alert.

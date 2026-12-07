@@ -1,0 +1,145 @@
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Contact, LendersState, Settings } from "@shared/types";
+import { createContact } from "@shared/merge";
+import type { LenderBoardRead } from "./salesforce";
+
+const ME = "0055g00000MeMeMAAV";
+const FUNDER = "0015g00000EvErEAAA";
+const S1 = "a0S5g00000Sub01AAA", S2 = "a0S5g00000Sub02AAA", S3 = "a0S5g00000Sub03AAA";
+const ann: Contact = { ...createContact({ name: "Ann Lee", email: "ann@everest.com" }, 0), id: "c-ann", group: "Lenders", sf: { kind: "contact", id: "0035g00000AnNnNAAV", accountId: FUNDER, syncedAt: "x" } };
+const bob: Contact = { ...createContact({ name: "Bob Ray", email: "bob@kapitus.com", company: "Kapitus" }, 1), id: "c-bob", group: "Lenders" };
+const state = { settings: { salesforce: { consumerKey: "k", loginUrl: "https://login.salesforce.com", showDeals: true } } as Settings, contacts: [ann, bob] };
+let dir = "";
+let userId = ME;
+let signedIn = true;
+let reads: LenderBoardRead[] = [];
+let readCalls = 0;
+const opened: string[] = [];
+
+vi.mock("electron", () => ({
+  app: { getPath: () => dir },
+  powerMonitor: { on: vi.fn() },
+  shell: { openExternal: vi.fn(async (u: string) => void opened.push(u)) },
+}));
+vi.mock("./store", () => ({ getState: () => state }));
+vi.mock("./salesforce", () => ({
+  isSalesforceSignedIn: () => signedIn,
+  salesforceInstanceUrl: () => "https://qcf.my.salesforce.com",
+  salesforceUserId: async () => userId,
+  readLenderBoard: vi.fn(async () => {
+    readCalls++;
+    return reads.shift() ?? board();
+  }),
+}));
+
+/** Your board: a UW file with Everest since Dec 1, one waiting on your items, one approved with an offer. */
+function board(): LenderBoardRead {
+  const sub = (id: string, status: string, submitted: string, funderId = FUNDER, funder = "Everest Business Funding") => ({ id, opportunityId: "006A", status, submitted, funderId, funder });
+  const noon = (m: number, d: number) => new Date(2026, m - 1, d, 12).toISOString();
+  return {
+    kind: "ok",
+    opps: [{ id: "006A", name: "BrightPath - MCA", stage: "Submitted", accountName: "BrightPath LLC" }],
+    subs: [sub(S1, "UW", noon(12, 1)), sub(S2, "Items Missing", noon(11, 25), "0015g00000KaPiTAAV", "Kapitus"), sub(S3, "Approved", noon(12, 2), "0015g00000FoRaAAAV", "Fora")],
+    offers: [{ id: "o1", submissionId: S3, funderId: "0015g00000FoRaAAAV", amount: 50000, approvedOn: "2026-12-03", status: "Approved" }],
+    offersAvailable: true,
+  };
+}
+
+let mod: typeof import("./lenders");
+let states: LendersState[] = [];
+
+describe("Lenders tab", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "setTimeout"] });
+    vi.setSystemTime(new Date(2026, 11, 3, 10)); // Thursday Dec 3, 10am local
+    Object.assign(state.settings.salesforce, { lenderBoard: undefined, lenderStaleDays: undefined, lenderDayMode: undefined });
+    userId = ME;
+    signedIn = true;
+    reads = [];
+    readCalls = 0;
+    opened.length = 0;
+    vi.resetModules();
+    dir = mkdtempSync(path.join(os.tmpdir(), "qcf-lenders-"));
+    mod = await import("./lenders");
+    states = [];
+    await mod.initLenders((s) => states.push(s));
+  });
+
+  it("lists files oldest wait first with ages, amber only for files the lender has had too long", async () => {
+    let s = await mod.refreshLenders();
+    expect(s.files.map((f) => [f.submissionId, f.kind, f.days])).toEqual([[S2, "broker", 5], [S1, "lender", 2], [S3, "approved", 1]]); // Thanksgiving skipped
+    expect(s.staleCount).toBe(0); // 2 business days: not yet
+    expect(s.files.find((f) => f.submissionId === S1)).toMatchObject({ rep: { contactId: "c-ann", email: "ann@everest.com", picked: false }, url: `https://qcf.my.salesforce.com/${S1}` });
+    expect(s.files.find((f) => f.submissionId === S3)?.offer?.amount).toBe(50000);
+    vi.setSystemTime(new Date(2026, 11, 4, 10)); // Friday
+    s = mod.getLendersState();
+    expect(s.staleCount).toBe(1);
+    expect(s.files.find((f) => f.stale)?.submissionId).toBe(S1);
+    // Monday Dec 7, amber after 5 days: 4 business days (not yet), but 6 days if every day counts.
+    vi.setSystemTime(new Date(2026, 11, 7, 10));
+    state.settings.salesforce.lenderStaleDays = 5;
+    expect(mod.getLendersState().staleCount).toBe(0);
+    state.settings.salesforce.lenderDayMode = "calendar";
+    expect(mod.getLendersState().staleCount).toBe(1);
+  });
+
+  it("opens a follow-up email to the rep, then counts that as fresh contact", async () => {
+    vi.setSystemTime(new Date(2026, 11, 4, 10));
+    await mod.refreshLenders();
+    const r = await mod.nudgeLender(S1, "c-ann", false);
+    expect(r.ok).toBe(true);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatch(/^mailto:ann@everest\.com\?subject=Status%20check%3A%20BrightPath%20LLC%20\(submitted%20Dec%201\)&body=Hi%20Ann%2C/);
+    const s = mod.getLendersState();
+    expect(s.files.find((f) => f.submissionId === S1)).toMatchObject({ draftOpenedOn: "2026-12-04", stale: false });
+    // Not for a file the lender is waiting on you for, and not for a file that isn't yours.
+    expect(await mod.nudgeLender(S2, "c-bob", false)).toMatchObject({ ok: false });
+    expect(await mod.nudgeLender("a0S5g00000NotMineAA", "c-ann", false)).toMatchObject({ ok: false });
+    expect(opened).toHaveLength(1);
+  });
+
+  it("remembers the rep you choose for a lender, or opens the email with no recipient", async () => {
+    await mod.refreshLenders();
+    // Kapitus has no linked rep; Bob only looks like a match by company name, so you choose.
+    const s0 = mod.getLendersState();
+    expect(s0.files.find((f) => f.submissionId === S2)).toMatchObject({ rep: undefined, choices: [{ contactId: "c-bob" }] });
+    await mod.nudgeLender(S1, null, false);
+    expect(opened[0]).toMatch(/^mailto:\?subject=/);
+    await mod.setLenderRep(FUNDER, "c-bob");
+    expect(mod.getLendersState().files.find((f) => f.submissionId === S1)?.rep).toMatchObject({ contactId: "c-bob", picked: true });
+  });
+
+  it("keeps the last list when a refresh fails, backs off after an API limit, and never shows 'unavailable' as empty", async () => {
+    await mod.refreshLenders();
+    reads = [{ kind: "error", message: "Service Unavailable", rateLimited: false }];
+    let s = await mod.refreshLenders();
+    expect(s.files).toHaveLength(3);
+    expect(s.error).toBe("Service Unavailable");
+    reads = [{ kind: "error", message: "TotalRequests Limit exceeded.", rateLimited: true }];
+    s = await mod.refreshLenders();
+    expect(s.error).toMatch(/API limit/);
+    const calls = readCalls;
+    await mod.refreshLenders();
+    expect(readCalls).toBe(calls); // backing off
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    reads = [{ kind: "unavailable", reason: "No lender submissions here." }];
+    s = await mod.refreshLenders();
+    expect(s).toMatchObject({ availability: "unavailable", reason: "No lender submissions here.", files: [] });
+  });
+
+  it("starts fresh for a different Salesforce user and shows nothing while signed out or turned off", async () => {
+    await mod.refreshLenders();
+    await mod.setLenderRep(FUNDER, "c-bob");
+    userId = "0055g00000OtHeRAAV";
+    const s = await mod.refreshLenders();
+    expect(s.files.find((f) => f.submissionId === S1)?.rep?.contactId).toBe("c-ann"); // the other user's choice is gone
+    signedIn = false;
+    expect(mod.getLendersState().files).toEqual([]);
+    signedIn = true;
+    state.settings.salesforce.lenderBoard = false;
+    expect(mod.getLendersState()).toMatchObject({ enabled: false, files: [] });
+  });
+});

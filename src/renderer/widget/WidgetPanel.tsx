@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AtSign, ChevronRight, MoreHorizontal, Plus, PanelLeftClose, PanelRightClose, Pin, PinOff, Reply, Search, Settings2, Upload, UserPlus, X } from "lucide-react";
+import { AtSign, ChevronRight, Inbox, Landmark, MoreHorizontal, Users, Plus, PanelLeftClose, PanelRightClose, Pin, PinOff, Reply, Search, Settings2, Upload, UserPlus, X } from "lucide-react";
 import { ClientsList, type ClientFilter } from "./ClientsList";
 import { SortMenu } from "./SortMenu";
 import { QuickAdd } from "./QuickAdd";
 import { CallLogCard } from "./CallLogCard";
 import { ProposalAlertCard, type AlertFocus, type FocusDone } from "./ProposalAlertCard";
 import { TodoList } from "./TodoList";
+import { LendersList } from "./LendersList";
+import type { WidgetTab } from "@shared/ipc";
 import { filterContacts, groupsOf, recentContacts } from "@shared/merge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@renderer/components/ui/tooltip";
 import { cn } from "@renderer/lib/utils";
@@ -38,6 +40,17 @@ function HeaderButton({ label, onClick, active, children }: { label: string; onC
   );
 }
 
+/** A tab's count; a dot when the panel is very narrow (the number stays in the tab's label). */
+function TabBadge({ count, dot, className }: { count: number; dot: boolean; className: string }) {
+  if (count <= 0) return null;
+  if (dot) return <span className={cn(className, "h-2 w-2 shrink-0 rounded-full")} aria-hidden />;
+  return (
+    <span className={cn(className, "min-w-[18px] rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px]")} aria-hidden>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 export function WidgetPanel() {
   const contacts = useContactsStore((s) => s.contacts);
   const settings = useContactsStore((s) => s.settings);
@@ -49,12 +62,15 @@ export function WidgetPanel() {
   const dock = settings.dock;
   const [dockExpanded, setDockExpanded] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"contacts" | "clients" | "todos">("contacts");
+  const [tab, setTab] = useState<WidgetTab>("contacts");
   const [clientFilter, setClientFilter] = useState<ClientFilter>("all");
   const clients = useContactsStore((s) => s.clients);
   const m365SignedIn = useContactsStore((s) => s.m365.signedIn);
   const waitingCount = clients.items.filter((i) => i.waitingOnYou).length;
   const todoCount = useContactsStore((s) => s.todos.openCount);
+  const lenders = useContactsStore((s) => s.lenders);
+  const showLenders = lenders.enabled;
+  const lenderCount = lenders.staleCount;
   const alertCount = useContactsStore((s) => (s.proposals.enabled ? s.proposals.alerts.length : 0));
   const [alertFocus, setAlertFocus] = useState<AlertFocus | undefined>(undefined);
   // Checked against the latest focus, so a call finishing late can't clear a newer pop-up's focus.
@@ -66,16 +82,20 @@ export function WidgetPanel() {
       void window.contacts.dockExpand(true);
     }
   }), [dock.enabled]);
-  // Narrow widget: fold the secondary header toggles into a menu so the tabs never collide with them.
-  // Both tabs plus the Clients badge and four header buttons need ~370px, so the default 340px
-  // window uses the compact header.
-  const NARROW_HEADER_PX = 380;
-  const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW_HEADER_PX);
+  // Narrow widget: Clients, To-do and Lenders become icons and the secondary header buttons (Settings
+  // included) fold into a menu, so four tabs with badges fit the default 340px window.
+  // Measured: text tabs with badges and four header buttons need ~380px for three tabs and ~520px
+  // for four. Below 320px (the widget can be 280px wide) Contacts is an icon and counts are dots.
+  const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < NARROW_HEADER_PX);
+    const onResize = () => setWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const narrow = width < (showLenders ? 530 : 380);
+  const tiny = width < 320;
+  // Narrow: tighter tabs, so four tabs with three badges still clear the header buttons.
+  const tabBase = cn("no-drag title-display flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg text-[14px] transition-colors", narrow ? "gap-1 px-1" : "gap-1.5 px-1.5");
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   // The ⋯ menu closes on a click outside it or Esc, not only when the pointer leaves it.
@@ -185,16 +205,17 @@ export function WidgetPanel() {
         {/* Header: the only drag region */}
         {/* z-40: the header's ⋯ menu drops over the search row (z-30) and lists; at z-10 they covered it and took its clicks. */}
         <header className={cn("relative z-40 flex items-center gap-2 px-3.5 pb-1.5 pt-3.5", dock.enabled ? "no-drag" : "drag")}>
-          <div className="flex min-w-0 flex-1 items-center gap-1" role="tablist">
+          <div className={cn("flex min-w-0 flex-1 items-center", narrow ? "gap-0.5" : "gap-1")} role="tablist">
             <span className="status-dot mr-1 h-2 w-2 shrink-0 rounded-full" aria-hidden />
             <button
               type="button"
               role="tab"
               aria-selected={tab === "contacts"}
+              aria-label={tiny ? `Contacts, ${contacts.length}` : undefined}
               onClick={() => setTab("contacts")}
-              className={cn("no-drag title-display flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-[14px] transition-colors", tab === "contacts" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, tab === "contacts" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
-              Contacts {narrow ? null : <span className="text-[11px] tabular-nums text-muted-foreground">{contacts.length}</span>}
+              {tiny ? <Users className="h-4 w-4" aria-hidden /> : "Contacts"} {narrow ? null : <span className="text-[11px] tabular-nums text-muted-foreground">{contacts.length}</span>}
             </button>
             <button
               type="button"
@@ -202,14 +223,10 @@ export function WidgetPanel() {
               aria-selected={tab === "clients"}
               aria-label={clients.newCount ? `Clients, ${clients.newCount} new since you last looked` : "Clients"}
               onClick={() => setTab("clients")}
-              className={cn("no-drag title-display flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-[14px] transition-colors", tab === "clients" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, tab === "clients" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
-              Clients
-              {clients.newCount > 0 ? (
-                <span className="due-badge min-w-[18px] rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px] text-white" aria-hidden>
-                  {clients.newCount}
-                </span>
-              ) : null}
+              {narrow ? <Inbox className="h-4 w-4" aria-hidden /> : "Clients"}
+              <TabBadge count={clients.newCount} dot={tiny} className="due-badge text-white" />
             </button>
             <button
               type="button"
@@ -218,15 +235,25 @@ export function WidgetPanel() {
               aria-label={todoCount ? `To-do, ${todoCount} open Chatter mentions` : "To-do"}
               title="To-do: Chatter posts that @mention you"
               onClick={() => setTab("todos")}
-              className={cn("no-drag title-display flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-[14px] transition-colors", tab === "todos" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, tab === "todos" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
               {narrow ? <AtSign className="h-4 w-4" aria-hidden /> : "To-do"}
-              {todoCount > 0 ? (
-                <span className="due-badge min-w-[18px] rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px] text-white" aria-hidden>
-                  {todoCount > 99 ? "99+" : todoCount}
-                </span>
-              ) : null}
+              <TabBadge count={todoCount} dot={tiny} className="due-badge text-white" />
             </button>
+            {showLenders ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "lenders"}
+                aria-label={lenderCount ? `Lenders, ${lenderCount} file${lenderCount === 1 ? "" : "s"} waiting too long` : "Lenders"}
+                title="Lenders: your files out with lenders"
+                onClick={() => setTab("lenders")}
+                className={cn(tabBase, tab === "lenders" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              >
+                {narrow ? <Landmark className="h-4 w-4" aria-hidden /> : "Lenders"}
+                <TabBadge count={lenderCount} dot={tiny} className="stale-badge" />
+              </button>
+            ) : null}
           </div>
           {narrow ? (
             <div ref={moreRef} className="relative">
@@ -241,6 +268,9 @@ export function WidgetPanel() {
                   <button type="button" role="menuitem" className="menu-item" onClick={() => (setMoreOpen(false), toggleDock())}>
                     {dock.side === "right" ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />} {dock.enabled ? "Undock" : `Dock to ${dock.side} edge`}
                   </button>
+                  <button type="button" role="menuitem" className="menu-item" onClick={() => (setMoreOpen(false), void window.contacts.openSettings())}>
+                    <Settings2 className="h-3.5 w-3.5" /> Settings
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -254,15 +284,19 @@ export function WidgetPanel() {
               </HeaderButton>
             </>
           )}
-          <HeaderButton label="Settings" onClick={() => void window.contacts.openSettings()}>
-            <Settings2 className="h-3.5 w-3.5" />
-          </HeaderButton>
+          {narrow ? null : (
+            <HeaderButton label="Settings" onClick={() => void window.contacts.openSettings()}>
+              <Settings2 className="h-3.5 w-3.5" />
+            </HeaderButton>
+          )}
           <HeaderButton label={dock.enabled ? "Collapse to contact bar" : "Hide (reopen from the tray)"} onClick={dock.enabled ? collapseDock : () => void window.contacts.hideWidget()}>
             <X className="h-3.5 w-3.5" />
           </HeaderButton>
         </header>
 
-        {tab === "todos" ? (
+        {tab === "lenders" && showLenders ? (
+          <LendersList compact={compact} />
+        ) : tab === "todos" ? (
           <TodoList compact={compact} />
         ) : tab === "clients" ? (
           <ClientsList photosBaseUrl={photosBaseUrl} compact={compact} filter={clientFilter} onFilterChange={setClientFilter} />

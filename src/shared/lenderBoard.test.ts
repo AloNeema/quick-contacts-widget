@@ -52,6 +52,9 @@ describe("lender board: days", () => {
   });
 });
 
+/** Noon on a local calendar day, as Salesforce would send it: the same day in any time zone. */
+const noon = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).toISOString();
+
 describe("lender board: files", () => {
   const opps = [
     { id: "006A", name: "BrightPath - MCA", stage: "Submitted", accountName: "BrightPath LLC" },
@@ -62,13 +65,13 @@ describe("lender board: files", () => {
 
   it("lists open files oldest wait first, with the best usable offer on approved ones", () => {
     const subs = [
-      sub("s1", "006A", "UW", { submitted: "2026-12-03T15:00:00.000+0000" }),
-      sub("s2", "006A", "Approved", { submitted: "2026-11-30T15:00:00.000+0000", statusDate: "2026-12-02" }),
-      sub("s3", "006A", "Declined", { submitted: "2026-11-01T15:00:00.000+0000" }),
-      sub("s4", "006B", "UW", { submitted: "2026-12-01T15:00:00.000+0000" }),
-      sub("s5", "006C", "UW", { submitted: "2026-11-01T15:00:00.000+0000" }), // deal funded
+      sub("s1", "006A", "UW", { submitted: noon(2026, 12, 3) }),
+      sub("s2", "006A", "Approved", { submitted: noon(2026, 11, 30), statusDate: "2026-12-02" }),
+      sub("s3", "006A", "Declined", { submitted: noon(2026, 11, 1) }),
+      sub("s4", "006B", "UW", { submitted: noon(2026, 12, 1) }),
+      sub("s5", "006C", "UW", { submitted: noon(2026, 11, 1) }), // deal funded
       sub("s6", "006Z", "UW"), // not one of your open deals
-      sub("s7", "006A", "Contracts", { submitted: "2026-12-05T15:00:00.000+0000" }),
+      sub("s7", "006A", "Contracts", { submitted: noon(2026, 12, 5) }),
     ];
     const offers = [
       { id: "o1", submissionId: "s2", funderId: "001s2", amount: 50000, approvedOn: "2026-12-02", status: "Approved" },

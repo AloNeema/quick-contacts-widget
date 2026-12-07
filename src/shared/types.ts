@@ -1,6 +1,7 @@
 import type { DealOffer, DealSubmission, DealSummary } from "./dealStatus";
 import type { ChatterTodo } from "./chatterTodo";
 import type { ProposalAlertRecord } from "./proposalViews";
+import type { DayMode, LenderFile } from "./lenderBoard";
 /** Shared data model for the QCF Contacts widget (main, preload and renderer). */
 
 export type DialAction = "call" | "sms";
@@ -164,6 +165,12 @@ export interface SalesforceSettings {
   proposalWorkHoursOnly?: boolean;
   /** Do not disturb: no pop-ups at all; alerts wait in the panel. */
   proposalMuted?: boolean;
+  /** Lenders tab: your files out with lenders. Absent = on. */
+  lenderBoard?: boolean;
+  /** A file waiting on the lender for more than this many days turns amber. Absent = 2. */
+  lenderStaleDays?: number;
+  /** Count those days as business days (weekdays, skipping bank holidays) or every day. Absent = business. */
+  lenderDayMode?: DayMode;
 }
 
 /** A call placed from the widget that hasn't been logged or dismissed yet. */
@@ -440,6 +447,39 @@ export interface ProposalAlertsState {
   signedIn: boolean;
   lastCheckAt?: string;
   error?: string;
+}
+
+/** One file on the Lenders tab, with what the panel needs to draw and act on it. */
+export interface LenderBoardFile extends LenderFile {
+  /** Days the lender has had it (business or calendar days, per settings). */
+  days?: number;
+  /** Waiting on the lender too long. */
+  stale: boolean;
+  /** The submission in Salesforce. */
+  url?: string;
+  /** The lender rep a follow-up email goes to. */
+  rep?: { contactId: string; name: string; email: string; picked: boolean };
+  /** Possible reps when there's no single one: you choose. */
+  choices: { contactId: string; name: string; company?: string; email: string }[];
+  /** The day you last opened a follow-up email for this file. */
+  draftOpenedOn?: string;
+}
+
+export interface LendersState {
+  files: LenderBoardFile[];
+  /** Files waiting on the lender too long (the tab's badge). */
+  staleCount: number;
+  enabled: boolean;
+  signedIn: boolean;
+  /** "unavailable": this Salesforce has no lender submissions you can see; never shown as "nothing waiting". */
+  availability: "ok" | "unavailable" | "unknown";
+  reason?: string;
+  offersAvailable: boolean;
+  fetching: boolean;
+  lastFetchAt?: string;
+  error?: string;
+  staleDays: number;
+  dayMode: DayMode;
 }
 
 export interface TodoItem extends ChatterTodo {

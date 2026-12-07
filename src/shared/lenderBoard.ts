@@ -243,8 +243,9 @@ export function matchRep(
   return { candidates: [...linked, ...named] };
 }
 
-const SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const shortDay = (day: string) => SHORT.format(new Date(toUtc(day) + 12 * 3_600_000));
+/** "Dec 3" for a calendar date, the same in every time zone. */
+const SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const shortDay = (day: string) => SHORT.format(new Date(toUtc(day)));
 
 /** The follow-up email: short, with what the rep needs to find the file. You review and send it. */
 export function nudgeDraft(f: Pick<LenderFile, "merchant" | "submittedOn">, rep?: Pick<Contact, "name">): { subject: string; body: string } {
