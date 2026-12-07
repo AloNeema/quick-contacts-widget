@@ -18,7 +18,7 @@ const FILTERS: [Filter, string][] = [
 const SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const dayLabel = (day: string) => SHORT.format(new Date(`${day}T12:00:00`));
 
-/** Lenders tab: every file you have out with a lender, oldest wait first. */
+/** Lenders tab: your files with lenders from the last 30 days, most recent approvals first. */
 export function LendersList({ compact }: { compact: boolean }) {
   const state = useContactsStore((s) => s.lenders);
   const contacts = useContactsStore((s) => s.contacts);

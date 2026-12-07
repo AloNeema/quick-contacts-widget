@@ -120,7 +120,7 @@ export function getLendersState(): LendersState {
   const shown = signedIn && on && ownerConfirmed;
   const files: LenderBoardFile[] =
     shown && data.availability === "ok"
-      ? buildFiles(data.opps, data.subs, data.offers).map((f) => {
+      ? buildFiles(data.opps, data.subs, data.offers, day).map((f) => {
           const { rep, candidates } = matchRep(f, contacts, data.reps);
           const draftOpenedOn = data.drafts[f.submissionId];
           return {

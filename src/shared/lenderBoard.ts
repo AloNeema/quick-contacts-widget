@@ -1,5 +1,5 @@
 /**
- * Lender board: every file you have out with a lender, oldest wait first. Built from the MCA app's
+ * Lender board: your files with lenders from the last 30 days, most recent approvals first. Built from the MCA app's
  * Salesforce records the Offer Tool's War Room reads (McaApp__Submission__c / McaApp__Offer__c), with
  * the War Room's meaning of each status:
  *
@@ -169,8 +169,18 @@ export interface LenderFile {
   approvedNoTerms?: boolean;
 }
 
-/** Files on your open deals, oldest wait first. Finished files and finished deals are left out. */
-export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], offers: DealOffer[]): LenderFile[] {
+/** Approvals expire after 30 days, and a file nobody has touched in that long is dead: older files aren't listed. */
+export const RECENT_DAYS = 30;
+
+const KIND_ORDER: Record<FileKind, number> = { approved: 0, broker: 1, lender: 2 };
+
+/**
+ * Recent files on your open deals: approved first, then the ones waiting on you, then the ones with
+ * the lender, newest first within each. A file is recent when its last date (submitted or last status
+ * change, e.g. the approval) is within RECENT_DAYS of `today`. Files with no date at all are left out,
+ * as are finished files and finished deals.
+ */
+export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], offers: DealOffer[], today: string = localDay(new Date().toISOString())!): LenderFile[] {
   const byOpp = new Map(opps.map((o) => [o.id, o]));
   const files: LenderFile[] = [];
   for (const s of subs) {
@@ -179,6 +189,7 @@ export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], of
     const kind = classify(s);
     if (!kind) continue;
     const since = waitSince(s, s.createdAt);
+    if (!since || daysWaiting(since.day, today, "calendar") > RECENT_DAYS) continue;
     const best = kind === "approved" ? bestOffer(usableOffers(offers, [s])) : undefined;
     files.push({
       submissionId: s.id,
@@ -197,7 +208,7 @@ export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], of
       approvedNoTerms: kind === "approved" && !best,
     });
   }
-  return files.sort((a, b) => (a.since ?? "9999").localeCompare(b.since ?? "9999") || a.merchant.localeCompare(b.merchant) || a.lender.localeCompare(b.lender));
+  return files.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (b.since ?? "").localeCompare(a.since ?? "") || a.merchant.localeCompare(b.merchant) || a.lender.localeCompare(b.lender));
 }
 
 /** Waiting on the lender for more than `afterDays` days (and the merchant hasn't already picked another offer). */
