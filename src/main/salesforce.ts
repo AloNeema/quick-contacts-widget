@@ -119,7 +119,9 @@ async function tokenRequest(loginUrl: string, params: Record<string, string>): P
     signal: AbortSignal.timeout(30_000),
   });
   const body = (await res.json()) as { access_token?: string; refresh_token?: string; instance_url?: string; id?: string; error_description?: string; error?: string };
-  if (!res.ok || !body.access_token || !body.instance_url) throw new Error(body.error_description ?? body.error ?? `Token request failed (${res.status})`);
+  if (!res.ok || !body.access_token || !body.instance_url) {
+    throw Object.assign(new Error(body.error_description ?? body.error ?? `Token request failed (${res.status})`), { oauthError: body.error });
+  }
   return { accessToken: body.access_token, refreshToken: body.refresh_token, instanceUrl: body.instance_url, idUrl: body.id };
 }
 
@@ -182,7 +184,14 @@ export async function sfSignOut(): Promise<SalesforceStatus> {
   return sfRefreshStatus();
 }
 
-async function refreshAccessToken(): Promise<Tokens | null> {
+let refreshing: Promise<Tokens | null> | null = null;
+/** One refresh at a time: the proposal check, lenders board and sync often hit an expired token together. */
+function refreshAccessToken(): Promise<Tokens | null> {
+  refreshing ??= doRefresh().finally(() => (refreshing = null));
+  return refreshing;
+}
+
+async function doRefresh(): Promise<Tokens | null> {
   const t = await loadTokens();
   const { consumerKey, loginUrl } = getState().settings.salesforce;
   if (!t?.refreshToken || !consumerKey) return null;
@@ -190,10 +199,19 @@ async function refreshAccessToken(): Promise<Tokens | null> {
     const nt = await tokenRequest(loginUrl, { grant_type: "refresh_token", refresh_token: t.refreshToken, client_id: consumerKey });
     const merged = { ...t, ...nt, refreshToken: nt.refreshToken ?? t.refreshToken };
     await saveTokens(merged);
+    if (status.lastError) set({ lastError: undefined });
     return merged;
   } catch (err) {
-    set({ signedIn: false, lastError: "Salesforce session expired, please sign in again." });
-    console.warn("salesforce refresh failed", err);
+    console.warn("salesforce refresh failed", err instanceof Error ? err.message : err);
+    if ((err as { oauthError?: string }).oauthError === "invalid_grant") {
+      // The sign-in itself is gone (revoked, expired, password changed): forget it so it can't flip back to "signed in".
+      await saveTokens(null);
+      userIdPromise = null;
+      set({ signedIn: false, lastError: "Salesforce session expired, please sign in again." });
+    } else {
+      // Network trouble or a Salesforce outage: still signed in; the next call tries again.
+      set({ lastError: "Couldn't reach Salesforce just now. Trying again shortly." });
+    }
     return null;
   }
 }
@@ -320,14 +338,15 @@ function orgShape(): Promise<OrgShape> {
 }
 
 /**
- * Open deals on an account. `substageKnown` is false when the offer step could not be read this time
+ * Open deals on an account, most recently worked first (not nearest close date: old deals nobody closed
+ * would crowd out the live one). `substageKnown` is false when the offer step could not be read this time
  * (org check failed, or the field vanished or lost field access since the check): callers then keep
  * the value they already had rather than erase it.
  */
 async function openDeals(accountId: string): Promise<{ opps: SfOpp[]; substageKnown: boolean }> {
   const shape = await orgShape();
   const select = (extra: string) =>
-    soql<SfOpp>(`SELECT Id, Name, StageName, Amount, CloseDate${extra} FROM Opportunity WHERE AccountId = ${soqlStr(accountId)} AND IsClosed = false ORDER BY CloseDate NULLS LAST, Amount DESC NULLS LAST LIMIT 5`);
+    soql<SfOpp>(`SELECT Id, Name, StageName, Amount, CloseDate${extra} FROM Opportunity WHERE AccountId = ${soqlStr(accountId)} AND IsClosed = false ORDER BY LastModifiedDate DESC LIMIT 5`);
   if (shape.substage) {
     try {
       return { opps: await select(", Approval_Substage__c"), substageKnown: true };
@@ -384,7 +403,7 @@ async function lenderActivity(dealIds: string[]): Promise<LenderActivityResult> 
 
 type TopDeal = NonNullable<Contact["sf"]>["topDeal"];
 /**
- * The row snapshot for an account's nearest-closing open deal. What couldn't be read this time
+ * The row snapshot for an account's most recently worked open deal. What couldn't be read this time
  * (offer step, lender activity) keeps the previous value for the same deal instead of vanishing.
  */
 const topDealOf = (deals: { opps: SfOpp[]; substageKnown: boolean }, activity: LenderActivityResult, previous: TopDeal): TopDeal => {

@@ -91,6 +91,14 @@ describe("Salesforce deal status sync", () => {
     expect(org.queries.some((q) => /LIMIT 2000/.test(q))).toBe(false);
   });
 
+  it("asks Salesforce for the most recently worked open deals, not the oldest close date", async () => {
+    seed();
+    org.queries.length = 0;
+    await sf.sfSync();
+    const q = org.queries.find((x) => x.includes("FROM Opportunity"))!;
+    expect(q).toMatch(/IsClosed = false ORDER BY LastModifiedDate DESC LIMIT 5/);
+  });
+
   it("keeps the saved lender summary when the offers read fails", async () => {
     org.offersFail = true;
     org.substage = "Offer Pitched";

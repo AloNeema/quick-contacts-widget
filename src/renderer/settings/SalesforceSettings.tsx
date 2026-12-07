@@ -157,7 +157,7 @@ export function SalesforceSettings() {
           <div>
             <Label className="text-sm">Lenders tab</Label>
             <p className="mt-1 text-xs text-muted-foreground">
-              Your files with lenders on your open deals from the last 30 days (approvals expire after 30), most recent approvals first: the MCA app&apos;s lender submissions, read the way the Offer Tool&apos;s War Room reads them. Files still with the lender turn amber when they wait too long, and Nudge opens a follow-up email to the lender&apos;s rep for you to send. Reps come from contacts in a &ldquo;Lenders&rdquo; group. Refreshed every 5 minutes.
+              Your files with lenders on your open deals: approvals from the last 30 days (newest first), then files waiting on you, then files still with the lender from the last 90 days (longest wait first): the MCA app&apos;s lender submissions, read the way the Offer Tool&apos;s War Room reads them. Files still with the lender turn amber when they wait too long, and Nudge opens a follow-up email to the lender&apos;s rep for you to send. Reps come from contacts in a &ldquo;Lenders&rdquo; group. Refreshed every 5 minutes.
             </p>
           </div>
           <Switch checked={sf.lenderBoard !== false} onCheckedChange={(v) => void updateSettings({ salesforce: { ...sf, lenderBoard: v } })} />

@@ -27,6 +27,15 @@ function load(win: BrowserWindow, hash: string): void {
 }
 
 /** Keep the saved rectangle on a connected display; otherwise park it near the primary display's top-right. */
+/**
+ * The window only ever shows the app. A file dropped outside a drop zone (a PDF from Outlook, a CSV)
+ * would otherwise replace the widget with that file, with no way back short of quitting, and a dropped
+ * HTML file would get the app's API.
+ */
+function lockNavigation(win: BrowserWindow): void {
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+}
+
 export function sanitizeBounds(saved: WindowBounds | undefined): WindowBounds {
   const displays = screen.getAllDisplays();
   const width = Math.max(WIDGET_MIN_SIZE.width, saved?.width ?? WIDGET_DEFAULT_SIZE.width);
@@ -161,6 +170,7 @@ export function createWidgetWindow(opts: { startHidden?: boolean } = {}): Browse
     if (/^https:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+  lockNavigation(win);
   win.once("ready-to-show", () => {
     if (!opts.startHidden) win.show();
   });
@@ -252,6 +262,7 @@ export function createSettingsWindow(tab?: string): BrowserWindow {
     if (/^https:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
+  lockNavigation(win);
   win.once("ready-to-show", () => win.show());
   win.on("closed", () => {
     settingsWindow = null;
