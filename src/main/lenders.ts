@@ -46,6 +46,13 @@ let loaded = false;
 let fetching = false;
 let lastError: string | undefined;
 let backoffUntil = 0;
+/**
+ * The saved board is shown only once it's known to belong to whoever is signed in now, so the next
+ * person to sign in on this PC never sees the last person's files, even for a moment.
+ */
+let ownerConfirmed = false;
+/** Bumped on every sign-in or sign-out: a read started before it is thrown away. */
+let generation = 0;
 let timer: NodeJS.Timeout | null = null;
 let midnight: NodeJS.Timeout | null = null;
 let onChange: ((s: LendersState) => void) | null = null;
@@ -110,7 +117,7 @@ export function getLendersState(): LendersState {
   const { contacts } = getState();
   const instance = data.instanceUrl ?? salesforceInstanceUrl();
   const files: LenderBoardFile[] =
-    signedIn && on && data.availability === "ok"
+    signedIn && on && ownerConfirmed && data.availability === "ok"
       ? buildFiles(data.opps, data.subs, data.offers).map((f) => {
           const { rep, candidates } = matchRep(f, contacts, data.reps);
           const draftOpenedOn = data.drafts[f.submissionId];
@@ -147,21 +154,40 @@ function emit(): LendersState {
   return s;
 }
 
+/** Whose board this is. A different person (or org) than the saved board's starts from nothing. */
+async function confirmOwner(): Promise<string> {
+  const userId = await salesforceUserId();
+  const instanceUrl = salesforceInstanceUrl();
+  if (data.userId !== userId || (instanceUrl && data.instanceUrl && data.instanceUrl !== instanceUrl)) {
+    data = { ...empty(), userId, instanceUrl };
+    lastError = undefined;
+  }
+  data.instanceUrl = instanceUrl ?? data.instanceUrl;
+  ownerConfirmed = true;
+  return userId;
+}
+
 async function performRefresh(): Promise<LendersState> {
   await load();
   if (!enabled() || !isSalesforceSignedIn()) return emit();
+  const started = generation;
+  let userId: string;
+  try {
+    userId = await confirmOwner();
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    return emit();
+  }
   if (Date.now() < backoffUntil) return emit();
   fetching = true;
   emit();
   try {
-    const userId = await salesforceUserId();
-    const instanceUrl = salesforceInstanceUrl();
-    if (data.userId !== userId || (instanceUrl && data.instanceUrl && data.instanceUrl !== instanceUrl)) {
-      // Someone else signed in (or another org): nothing from the last person's board carries over.
-      data = { ...empty(), userId, instanceUrl };
-    }
-    data.instanceUrl = instanceUrl ?? data.instanceUrl;
     const r = await readLenderBoard(userId);
+    if (started !== generation) {
+      // Someone signed in or out while this was reading: don't keep it; read again for whoever is there now.
+      setTimeout(() => void refreshLenders(), 0);
+      return getLendersState();
+    }
     if (r.kind === "ok") {
       Object.assign(data, { opps: r.opps, subs: r.subs, offers: r.offers, offersAvailable: r.offersAvailable, availability: "ok" as const, reason: undefined, lastFetchAt: new Date().toISOString() });
       // Forget follow-ups for files that are gone.
@@ -245,6 +271,8 @@ function scheduleMidnight(): void {
 export async function initLenders(cb: (s: LendersState) => void): Promise<void> {
   onChange = cb;
   await load();
+  // The signed-in user comes from the saved sign-in, without a request: show the saved board at once if it's theirs.
+  if (isSalesforceSignedIn()) await confirmOwner().catch(() => undefined);
   emit();
   if (timer) clearInterval(timer);
   timer = setInterval(() => void refreshLenders(), REFRESH_MS);
@@ -258,8 +286,20 @@ export async function initLenders(cb: (s: LendersState) => void): Promise<void> 
 
 /** Salesforce sign-in changed: refresh now, or show the signed-out state. */
 export function salesforceChangedForLenders(): void {
+  generation++;
+  ownerConfirmed = false;
   backoffUntil = 0;
-  if (loaded) void refreshLenders();
+  if (!loaded) return;
+  if (!isSalesforceSignedIn()) {
+    // Signed out: nothing of this person's board stays on this PC for the next one.
+    data = empty();
+    lastError = undefined;
+    void save();
+    emit();
+    return;
+  }
+  emit(); // hide the saved board until its owner is confirmed
+  void refreshLenders();
 }
 
 /** Contacts or settings changed: rematch reps and redraw (no Salesforce request). */

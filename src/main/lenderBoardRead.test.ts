@@ -13,13 +13,14 @@ vi.mock("./store", () => ({ getState: () => state, setContacts: vi.fn() }));
 
 const ME = "0055g00000MeMeMAAV";
 const S1 = "a0S5g00000Sub01AAA", S2 = "a0S5g00000Sub02AAA", S3 = "a0S5g00000Sub03AAA";
-const org = { submissionsObject: true, substageColumn: true, subsError: null as null | { status: number; body: unknown }, queries: [] as string[] };
+const org = { submissionsObject: true, substageColumn: true, subsError: null as null | { status: number; body: unknown }, offersError: null as null | { status: number; body: unknown }, describeLimited: false, queries: [] as string[] };
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const page = (records: unknown[], next?: string) => ok({ records, done: !next, ...(next ? { nextRecordsUrl: next } : {}) });
 const sub = (id: string, status: string) => ({ Id: id, McaApp__Opportunity__c: "006A", McaApp__Funder__c: `001${id}`, McaApp__Funder__r: { Name: `Lender ${id}` }, McaApp__Status__c: status, McaApp__Date_Submitted__c: "2026-12-01T15:00:00.000+0000", CreatedDate: "2026-12-01T15:00:00.000+0000" });
 
 vi.stubGlobal("fetch", vi.fn(async (url: string) => {
   const u = new URL(url);
+  if (u.pathname.endsWith("/sobjects/Opportunity/describe") && org.describeLimited) return new Response(JSON.stringify([{ message: "TotalRequests Limit exceeded.", errorCode: "REQUEST_LIMIT_EXCEEDED" }]), { status: 403 });
   if (u.pathname.endsWith("/sobjects/Opportunity/describe")) return ok({ fields: [{ name: "StageName" }, ...(org.substageColumn ? [{ name: "Approval_Substage__c" }] : [])] });
   if (u.pathname.endsWith("/sobjects")) return ok({ sobjects: [{ name: "McaApp__Offer__c", queryable: true }, { name: "McaApp__Submission__c", queryable: org.submissionsObject }] });
   if (u.pathname.endsWith("/query/next-subs")) return page([sub(S3, "Approved")]);
@@ -30,6 +31,7 @@ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (org.subsError) return new Response(JSON.stringify(org.subsError.body), { status: org.subsError.status });
     return page([sub(S1, "UW"), sub(S2, "Items Missing")], "/services/data/v60.0/query/next-subs");
   }
+  if (q.includes("FROM McaApp__Offer__c") && org.offersError) return new Response(JSON.stringify(org.offersError.body), { status: org.offersError.status });
   if (q.includes("FROM McaApp__Offer__c")) return page([{ Id: "o1", McaApp__Opportunity__c: "006A", McaApp__Submission__c: S3, McaApp__Funder__c: `001${S3}`, McaApp__Status__c: "Approved", McaApp__Approval_Date__c: "2026-12-02", McaApp__Amount__c: 50000 }]);
   return new Response("[]", { status: 404 });
 }));
@@ -38,7 +40,7 @@ let sf: typeof import("./salesforce");
 
 describe("lender board read", () => {
   beforeEach(async () => {
-    Object.assign(org, { submissionsObject: true, substageColumn: true, subsError: null, queries: [] });
+    Object.assign(org, { submissionsObject: true, substageColumn: true, subsError: null, offersError: null, describeLimited: false, queries: [] });
     vi.resetModules();
     sf = await import("./salesforce");
   });
@@ -66,6 +68,18 @@ describe("lender board read", () => {
     org.submissionsObject = true;
     org.subsError = { status: 400, body: [{ message: "No such column 'McaApp__Status_Date__c' on entity 'McaApp__Submission__c'.", errorCode: "INVALID_FIELD" }] };
     expect(await sf.readLenderBoard(ME)).toMatchObject({ kind: "unavailable", reason: expect.stringContaining("No such column") });
+  });
+
+  it("still lists the files when only an offer field is hidden", async () => {
+    org.offersError = { status: 400, body: [{ message: "No such column 'McaApp__Rate__c' on entity 'McaApp__Offer__c'.", errorCode: "INVALID_FIELD" }] };
+    const r = await sf.readLenderBoard(ME);
+    expect(r).toMatchObject({ kind: "ok", offersAvailable: false, offers: [] });
+    if (r.kind === "ok") expect(r.subs).toHaveLength(3);
+  });
+
+  it("recognises the API limit even when it's the org check that hits it", async () => {
+    org.describeLimited = true;
+    expect(await sf.readLenderBoard(ME)).toMatchObject({ kind: "error", rateLimited: true });
   });
 
   it("reports an API limit so the tab can back off, and refuses a bad user id", async () => {

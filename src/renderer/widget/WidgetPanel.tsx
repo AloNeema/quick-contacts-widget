@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AtSign, ChevronRight, Inbox, Landmark, MoreHorizontal, Users, Plus, PanelLeftClose, PanelRightClose, Pin, PinOff, Reply, Search, Settings2, Upload, UserPlus, X } from "lucide-react";
 import { ClientsList, type ClientFilter } from "./ClientsList";
 import { SortMenu } from "./SortMenu";
@@ -92,8 +92,23 @@ export function WidgetPanel() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const narrow = width < (showLenders ? 530 : 380);
-  const tiny = width < 320;
+  // Start from the width-based guess, then step down while the tabs still don't fit (big counts,
+  // fonts): 0 = text tabs and header buttons, 1 = icon tabs and a ⋯ menu, 2 = Contacts icon and dots.
+  const guess = width >= (showLenders ? 530 : 380) ? 0 : width >= 320 ? 1 : 2;
+  const [level, setLevel] = useState(guess);
+  const tablistRef = useRef<HTMLDivElement>(null);
+  const fitKey = `${guess}|${clients.newCount}|${todoCount}|${lenderCount}|${contacts.length}|${showLenders}`;
+  useLayoutEffect(() => setLevel(guess), [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const el = tablistRef.current;
+    if (el && level < 2 && el.scrollWidth > el.clientWidth + 1) setLevel(level + 1);
+  }, [level, fitKey]);
+  const narrow = level >= 1;
+  const tiny = level >= 2;
+  // Turning the Lenders tab off while it's open goes back to Contacts (and doesn't jump back later).
+  useEffect(() => {
+    if (!showLenders && tab === "lenders") setTab("contacts");
+  }, [showLenders, tab]);
   // Narrow: tighter tabs, so four tabs with three badges still clear the header buttons.
   const tabBase = cn("no-drag title-display flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg text-[14px] transition-colors", narrow ? "gap-1 px-1" : "gap-1.5 px-1.5");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -205,13 +220,14 @@ export function WidgetPanel() {
         {/* Header: the only drag region */}
         {/* z-40: the header's ⋯ menu drops over the search row (z-30) and lists; at z-10 they covered it and took its clicks. */}
         <header className={cn("relative z-40 flex items-center gap-2 px-3.5 pb-1.5 pt-3.5", dock.enabled ? "no-drag" : "drag")}>
-          <div className={cn("flex min-w-0 flex-1 items-center", narrow ? "gap-0.5" : "gap-1")} role="tablist">
+          <div ref={tablistRef} className={cn("flex min-w-0 flex-1 items-center overflow-hidden", narrow ? "gap-0.5" : "gap-1")} role="tablist">
             <span className="status-dot mr-1 h-2 w-2 shrink-0 rounded-full" aria-hidden />
             <button
               type="button"
               role="tab"
               aria-selected={tab === "contacts"}
               aria-label={tiny ? `Contacts, ${contacts.length}` : undefined}
+              title={tiny ? "Contacts" : undefined}
               onClick={() => setTab("contacts")}
               className={cn(tabBase, tab === "contacts" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
@@ -222,6 +238,7 @@ export function WidgetPanel() {
               role="tab"
               aria-selected={tab === "clients"}
               aria-label={clients.newCount ? `Clients, ${clients.newCount} new since you last looked` : "Clients"}
+              title={narrow ? "Clients: people outside the company who emailed you" : undefined}
               onClick={() => setTab("clients")}
               className={cn(tabBase, tab === "clients" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
@@ -294,7 +311,7 @@ export function WidgetPanel() {
           </HeaderButton>
         </header>
 
-        {tab === "lenders" && showLenders ? (
+        {tab === "lenders" ? (
           <LendersList compact={compact} />
         ) : tab === "todos" ? (
           <TodoList compact={compact} />

@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ const state = { settings: { salesforce: { consumerKey: "k", loginUrl: "https://l
 let dir = "";
 let userId = ME;
 let signedIn = true;
-let reads: LenderBoardRead[] = [];
+let reads: Array<LenderBoardRead | (() => Promise<LenderBoardRead>)> = [];
 let readCalls = 0;
 const opened: string[] = [];
 
@@ -31,7 +31,8 @@ vi.mock("./salesforce", () => ({
   salesforceUserId: async () => userId,
   readLenderBoard: vi.fn(async () => {
     readCalls++;
-    return reads.shift() ?? board();
+    const next = reads.shift();
+    return typeof next === "function" ? next() : (next ?? board());
   }),
 }));
 
@@ -128,6 +129,55 @@ describe("Lenders tab", () => {
     reads = [{ kind: "unavailable", reason: "No lender submissions here." }];
     s = await mod.refreshLenders();
     expect(s).toMatchObject({ availability: "unavailable", reason: "No lender submissions here.", files: [] });
+  });
+
+  it("never shows one person's files to the next person who signs in, even while loading", async () => {
+    await mod.refreshLenders();
+    expect(mod.getLendersState().files.length).toBe(3);
+    // A signs out: the board is dropped from memory and from disk.
+    signedIn = false;
+    mod.salesforceChangedForLenders();
+    await vi.waitFor(() => expect(readFileSync(path.join(dir, "lenders.json"), "utf8")).not.toContain("BrightPath"));
+    // B signs in; B's read is slow.
+    signedIn = true;
+    userId = "0055g00000OtHeRAAV";
+    let finish!: (r: LenderBoardRead) => void;
+    reads = [() => new Promise((r) => (finish = r))];
+    states = [];
+    mod.salesforceChangedForLenders();
+    await vi.waitFor(() => expect(readCalls).toBe(2));
+    expect(states.every((st) => st.files.length === 0)).toBe(true);
+    finish({ kind: "ok", opps: [], subs: [], offers: [], offersAvailable: true });
+    await vi.waitFor(() => expect(mod.getLendersState().fetching).toBe(false));
+  });
+
+  it("hides the saved board after an expired session until the new person's board is read", async () => {
+    await mod.refreshLenders();
+    // The session expired (no sign-out), then someone else signs in; their read is slow.
+    userId = "0055g00000OtHeRAAV";
+    let finish!: (r: LenderBoardRead) => void;
+    reads = [() => new Promise((r) => (finish = r))];
+    states = [];
+    mod.salesforceChangedForLenders();
+    await vi.waitFor(() => expect(readCalls).toBe(2));
+    expect(states.length).toBeGreaterThan(0);
+    expect(states.every((st) => st.files.length === 0 && st.staleCount === 0)).toBe(true);
+    finish({ kind: "ok", opps: [], subs: [], offers: [], offersAvailable: true });
+    await vi.waitFor(() => expect(mod.getLendersState().fetching).toBe(false));
+  });
+
+  it("throws away a read that was running when someone else signed in", async () => {
+    let finish!: (r: LenderBoardRead) => void;
+    reads = [() => new Promise((r) => (finish = r)), { kind: "ok", opps: [], subs: [], offers: [], offersAvailable: true }];
+    const first = mod.refreshLenders(); // A's read, still running…
+    await vi.waitFor(() => expect(readCalls).toBe(1));
+    userId = "0055g00000OtHeRAAV"; // …when B signs in
+    mod.salesforceChangedForLenders();
+    finish(board()); // A's files arrive late
+    await first;
+    expect(mod.getLendersState().files).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(readCalls).toBe(2)); // and B's board is read
   });
 
   it("starts fresh for a different Salesforce user and shows nothing while signed out or turned off", async () => {

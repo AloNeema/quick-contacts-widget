@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, Landmark, Loader2, Mail, RefreshCw, X } from "lucide-react";
 import { relativeTime } from "@shared/merge";
 import { shortMoney } from "@shared/dealStatus";
@@ -24,9 +24,21 @@ export function LendersList({ compact }: { compact: boolean }) {
   const contacts = useContactsStore((s) => s.contacts);
   const showToast = useContactsStore((s) => s.showToast);
   const [filter, setFilter] = useState<Filter>("all");
-  const [picking, setPicking] = useState<string | null>(null);
+  /** The open picker: "email" opens a follow-up to whoever you pick; "rep" only changes who the lender's rep is. */
+  const [picking, setPicking] = useState<{ id: string; mode: "email" | "rep" } | null>(null);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Blocks a second click before React has re-rendered, so a double click never opens two drafts. */
+  const inFlight = useRef(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (picking) pickerRef.current?.querySelector<HTMLButtonElement>("button[data-option]")?.focus();
+  }, [picking]);
+  const closePicker = () => {
+    setPicking(null);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  };
 
   // Opening the tab refreshes a list that's more than a minute old.
   useEffect(() => {
@@ -45,15 +57,29 @@ export function LendersList({ compact }: { compact: boolean }) {
   const refresh = () => void window.contacts.refreshLenders().then((lenders) => useContactsStore.setState({ lenders }));
   const open = (url?: string) => url && void window.contacts.openLink(url).then((r) => !r.ok && showToast(r.error, "error"));
   const nudge = async (f: LenderBoardFile, contactId: string | null, keep: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(f.submissionId);
     try {
       const r = await window.contacts.nudgeLender(f.submissionId, contactId, keep);
       if (!r.ok) return showToast(r.error, "error");
       useContactsStore.setState({ lenders: r.state });
-      setPicking(null);
+      if (picking) closePicker();
       showToast("Follow-up email opened in your mail app. Review it and send.");
     } finally {
+      inFlight.current = false;
       setBusy(null);
+    }
+  };
+  const setRep = async (f: LenderBoardFile, contactId: string | null, name?: string) => {
+    if (!f.funderId || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      useContactsStore.setState({ lenders: await window.contacts.setLenderRep(f.funderId, contactId) });
+      closePicker();
+      showToast(contactId ? `${name} is now your rep for ${f.lender}.` : `Using the rep linked to ${f.lender} in Salesforce.`);
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -84,7 +110,7 @@ export function LendersList({ compact }: { compact: boolean }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="no-drag flex gap-1.5 overflow-x-auto px-3 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Show">
+      <div className="no-drag flex flex-wrap gap-1.5 px-3 pb-1.5" role="group" aria-label="Show">
         {FILTERS.map(([f, label]) => (
           <button
             key={f}
@@ -103,7 +129,9 @@ export function LendersList({ compact }: { compact: boolean }) {
             ? "Checking Salesforce…"
             : state.lastFetchAt
               ? `Your open deals · checked ${relativeTime(state.lastFetchAt)}${state.staleCount ? ` · ${state.staleCount} waiting over ${state.staleDays} ${state.dayMode === "business" ? "business " : ""}days` : ""}`
-              : "Not checked yet"}
+              : state.error
+                ? "Couldn't check Salesforce"
+                : "Not checked yet"}
         </p>
         <button type="button" onClick={refresh} disabled={state.fetching} aria-label="Refresh lender files" title="Refresh" className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground disabled:opacity-50">
           {state.fetching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
@@ -117,7 +145,13 @@ export function LendersList({ compact }: { compact: boolean }) {
 
       {visible.length === 0 ? (
         <p className="no-drag px-6 pt-8 text-center text-[12.5px] text-muted-foreground">
-          {state.lastFetchAt ? (filter === "all" ? "No files out with lenders on your open deals." : "Nothing here.") : "Loading your lender files…"}
+          {state.lastFetchAt
+            ? filter === "all"
+              ? "No files out with lenders on your open deals."
+              : "Nothing here."
+            : state.error && !state.fetching
+              ? "Couldn't load your lender files yet. Try Refresh above."
+              : "Loading your lender files…"}
         </p>
       ) : (
         <ul className="no-drag min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3" aria-label="Lender files">
@@ -150,9 +184,14 @@ export function LendersList({ compact }: { compact: boolean }) {
                   <button
                     type="button"
                     className={cn("fu-btn", f.stale && "fu-btn-primary")}
-                    disabled={busy === f.submissionId}
-                    aria-expanded={!f.rep ? picking === f.submissionId : undefined}
-                    onClick={() => (f.rep ? void nudge(f, f.rep.contactId, false) : setPicking((p) => (p === f.submissionId ? null : f.submissionId)))}
+                    disabled={busy !== null}
+                    aria-expanded={!f.rep ? picking?.id === f.submissionId : undefined}
+                    aria-label={f.rep ? `Email ${f.rep.name} about ${f.merchant}` : `Choose who to email at ${f.lender} about ${f.merchant}`}
+                    onClick={(e) => {
+                      if (f.rep) return void nudge(f, f.rep.contactId, false);
+                      triggerRef.current = e.currentTarget;
+                      setPicking((p) => (p?.id === f.submissionId ? null : { id: f.submissionId, mode: "email" }));
+                    }}
                     title={f.rep ? `Email ${f.rep.name} (${f.rep.email})` : "Choose who to email at this lender"}
                   >
                     {busy === f.submissionId ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" aria-hidden />}
@@ -164,40 +203,76 @@ export function LendersList({ compact }: { compact: boolean }) {
                     <ExternalLink className="h-3 w-3" aria-hidden /> Salesforce
                   </button>
                 ) : null}
-                {f.rep?.picked ? (
-                  <button type="button" className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setPicking(f.submissionId)}>
+                {f.kind === "lender" && f.rep && f.funderId ? (
+                  <button
+                    type="button"
+                    className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    aria-expanded={picking?.id === f.submissionId && picking.mode === "rep"}
+                    aria-label={`Change the rep for ${f.lender}`}
+                    onClick={(e) => {
+                      triggerRef.current = e.currentTarget;
+                      setPicking((p) => (p?.id === f.submissionId && p.mode === "rep" ? null : { id: f.submissionId, mode: "rep" }));
+                    }}
+                  >
                     Change rep
                   </button>
                 ) : null}
               </div>
 
-              {picking === f.submissionId ? (
-                <div role="dialog" aria-label={`Who to email at ${f.lender}`} className="mt-2 space-y-1.5 rounded-xl border border-foreground/10 p-2">
+              {picking?.id === f.submissionId ? (
+                <div
+                  ref={pickerRef}
+                  role="group"
+                  aria-labelledby={`picker-${f.submissionId}`}
+                  onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), closePicker())}
+                  className="mt-2 space-y-1.5 rounded-xl border border-foreground/10 p-2"
+                >
                   <div className="flex items-center">
-                    <p className="flex-1 text-[11.5px] font-medium">Email who at {f.lender}?</p>
-                    <button type="button" aria-label="Cancel" onClick={() => setPicking(null)} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10">
+                    <p id={`picker-${f.submissionId}`} className="flex-1 text-[11.5px] font-medium">
+                      {picking.mode === "rep" ? `Rep at ${f.lender}` : `Email who at ${f.lender}?`}
+                    </p>
+                    <button type="button" aria-label="Cancel" onClick={closePicker} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10">
                       <X className="h-3 w-3" />
                     </button>
                   </div>
                   {[...f.choices.map((c) => ({ ...c, suggested: true })), ...lenderContacts.filter((c) => !f.choices.some((x) => x.contactId === c.id)).map((c) => ({ contactId: c.id, name: c.name, company: c.company, email: c.email!, suggested: false }))].map((c) => (
-                    <button key={c.contactId} type="button" className="menu-item text-left" onClick={() => void nudge(f, c.contactId, remember)}>
+                    <button
+                      key={c.contactId}
+                      type="button"
+                      data-option
+                      disabled={busy !== null}
+                      className="menu-item text-left"
+                      onClick={() => (picking.mode === "rep" ? void setRep(f, c.contactId, c.name) : void nudge(f, c.contactId, remember))}
+                    >
                       <span className="min-w-0 flex-1 truncate">
                         {c.name}
                         <span className="text-muted-foreground"> · {c.company || c.email}</span>
                       </span>
-                      {c.suggested ? <span className="shrink-0 text-[10.5px] text-muted-foreground">match</span> : null}
+                      {c.contactId === f.rep?.contactId ? (
+                        <span className="shrink-0 text-[10.5px] text-muted-foreground">current</span>
+                      ) : c.suggested ? (
+                        <span className="shrink-0 text-[10.5px] text-muted-foreground">match</span>
+                      ) : null}
                     </button>
                   ))}
                   {!f.choices.length && !lenderContacts.length ? (
                     <p className="text-[11px] text-muted-foreground">No contacts in a &ldquo;Lenders&rdquo; group yet. Put lender reps in that group to pick them here.</p>
                   ) : null}
-                  <button type="button" className="menu-item text-left text-muted-foreground" onClick={() => void nudge(f, null, false)}>
-                    Open the email with no recipient
-                  </button>
-                  {f.funderId ? (
-                    <label className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
-                      <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Use this rep for {f.lender} next time
-                    </label>
+                  {picking.mode === "email" ? (
+                    <>
+                      <button type="button" data-option disabled={busy !== null} className="menu-item text-left text-muted-foreground" onClick={() => void nudge(f, null, false)}>
+                        Open the email with no recipient
+                      </button>
+                      {f.funderId ? (
+                        <label className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Use this rep for {f.lender} next time
+                        </label>
+                      ) : null}
+                    </>
+                  ) : f.rep?.picked ? (
+                    <button type="button" data-option className="menu-item text-left text-muted-foreground" onClick={() => void setRep(f, null)}>
+                      Forget my choice (use the rep linked in Salesforce)
+                    </button>
                   ) : null}
                 </div>
               ) : null}

@@ -206,9 +206,10 @@ export async function sfRequest<T>(pathAndQuery: string, init: RequestInit = {},
     if (nt) return sfRequest<T>(pathAndQuery, init, true);
   }
   if (!res.ok) {
-    const body = (await res.json().catch(() => [])) as { message?: string }[] | { message?: string };
-    const message = Array.isArray(body) ? body[0]?.message : body?.message;
-    throw new Error(message ?? `Salesforce ${res.status}`);
+    type Err = { message?: string; errorCode?: string };
+    const body = (await res.json().catch(() => [])) as Err[] | Err;
+    const first = Array.isArray(body) ? body[0] : body;
+    throw Object.assign(new Error(first?.message ?? `Salesforce ${res.status}`), { status: res.status, errorCode: first?.errorCode });
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
@@ -289,7 +290,7 @@ function recordUrl(id: string): string {
  * on deals and the MCA app's lender offers and submissions. Anything missing is simply not shown,
  * so a different org never breaks the sync.
  */
-interface OrgShape { known: boolean; substage: boolean; offers: boolean; submissions: boolean }
+interface OrgShape { known: boolean; substage: boolean; offers: boolean; submissions: boolean; /** The check failed because the API limit is used up. */ limited?: boolean }
 let orgShapePromise: Promise<OrgShape> | null = null;
 function orgShape(): Promise<OrgShape> {
   orgShapePromise ??= (async () => {
@@ -305,6 +306,7 @@ function orgShape(): Promise<OrgShape> {
     } catch (err) {
       console.warn("Salesforce org check failed; showing standard deal fields only", err);
       orgShapePromise = null; // try again next time
+      shape.limited = isLimit(err);
     }
     return shape;
   })();
@@ -508,6 +510,12 @@ export async function sfDeals(contactId: string): Promise<SalesforceDeals> {
   return result;
 }
 
+/** Salesforce's API limit for the org is used up (403 REQUEST_LIMIT_EXCEEDED). */
+function isLimit(err: unknown): boolean {
+  const e = err as { message?: string; errorCode?: string } | null;
+  return e?.errorCode === "REQUEST_LIMIT_EXCEEDED" || /REQUEST_LIMIT_EXCEEDED|TotalRequests Limit/i.test(e?.message ?? "");
+}
+
 // --- Lender board: every open lender submission on your deals, in three queries however many deals you have ---
 
 export type LenderBoardRead =
@@ -522,7 +530,7 @@ const OFFER_CHUNK = 100;
 export async function readLenderBoard(userId: string): Promise<LenderBoardRead> {
   if (!/^005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(userId)) return { kind: "error", message: "Couldn't read your Salesforce user.", rateLimited: false };
   const shape = await orgShape();
-  if (!shape.known) return { kind: "error", message: "Couldn't check your Salesforce setup just now.", rateLimited: false };
+  if (!shape.known) return shape.limited ? { kind: "error", message: "Salesforce's API limit is used up.", rateLimited: true } : { kind: "error", message: "Couldn't check your Salesforce setup just now.", rateLimited: false };
   if (!shape.submissions) return { kind: "unavailable", reason: "Your Salesforce doesn't have lender submissions (the MCA app), or you can't see them." };
   const mine = `OwnerId = ${soqlStr(userId)} AND IsClosed = false`;
   try {
@@ -545,19 +553,29 @@ export async function readLenderBoard(userId: string): Promise<LenderBoardRead> 
     // Offers only matter on approved files (an offer on any other file is never shown as terms).
     const approvedIds = subs.filter((x) => x.status === "Approved" || x.status === "Contracts").map((x) => x.id).filter((id) => /^[A-Za-z0-9]{15,18}$/.test(id));
     const offers: DealOffer[] = [];
+    let offersAvailable = shape.offers;
     if (shape.offers) {
-      for (let i = 0; i < approvedIds.length; i += OFFER_CHUNK) {
-        const list = approvedIds.slice(i, i + OFFER_CHUNK).map(soqlStr).join(",");
-        offers.push(...(await soqlAll<Record<string, unknown>>(`SELECT ${OFFER_FIELDS} FROM McaApp__Offer__c WHERE McaApp__Submission__c IN (${list}) ORDER BY CreatedDate DESC`)).map(offerFromRow));
+      try {
+        for (let i = 0; i < approvedIds.length; i += OFFER_CHUNK) {
+          const list = approvedIds.slice(i, i + OFFER_CHUNK).map(soqlStr).join(",");
+          offers.push(...(await soqlAll<Record<string, unknown>>(`SELECT ${OFFER_FIELDS} FROM McaApp__Offer__c WHERE McaApp__Submission__c IN (${list}) ORDER BY CreatedDate DESC`)).map(offerFromRow));
+        }
+      } catch (err) {
+        // Offers you can't see (a hidden field) only cost the amounts: the files are still listed.
+        if (!GONE.test(err instanceof Error ? err.message : String(err))) throw err;
+        console.warn("lender offers unavailable for the board", err);
+        orgShapePromise = null;
+        offers.length = 0;
+        offersAvailable = false;
       }
     }
-    return { kind: "ok", opps, subs, offers, offersAvailable: shape.offers };
+    return { kind: "ok", opps, subs, offers, offersAvailable };
   } catch (err) {
     const e = err as { message?: string; status?: number; errorCode?: string };
     const message = e?.message ?? String(err);
     orgShapePromise = null; // check the org again next time: access may have changed
     // An object or field you can't see won't come back on a retry: say the board isn't available, never "nothing waiting".
-    if (GONE.test(message)) return { kind: "unavailable", reason: `Salesforce refused the lender submissions query: ${message}` };
-    return { kind: "error", message, rateLimited: e?.errorCode === "REQUEST_LIMIT_EXCEEDED" || /REQUEST_LIMIT_EXCEEDED|TotalRequests Limit/i.test(message) };
+    if (GONE.test(message)) return { kind: "unavailable", reason: `Salesforce refused the lender files query: ${message}` };
+    return { kind: "error", message, rateLimited: isLimit(err) };
   }
 }
