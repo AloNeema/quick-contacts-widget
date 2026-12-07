@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Landmark, Loader2, Mail, RefreshCw, X } from "lucide-react";
+import { ExternalLink, Landmark, Loader2, Mail, Phone, RefreshCw, X } from "lucide-react";
 import { relativeTime } from "@shared/merge";
 import { shortMoney } from "@shared/dealStatus";
 import { localDay, statusLabel, type FileKind } from "@shared/lenderBoard";
-import type { LenderBoardFile } from "@shared/types";
+import type { Contact, LenderBoardFile } from "@shared/types";
+import { preferredPhone } from "@shared/phone";
 import { cn } from "@renderer/lib/utils";
 import { useContactsStore } from "@renderer/store/useContacts";
 
@@ -53,10 +54,25 @@ export function LendersList({ compact }: { compact: boolean }) {
     setPicking(null);
   };
 
-  // Opening the tab refreshes a list that's more than a minute old.
+  /** Files that were new when you opened the tab: they keep a "New" mark while you're here. */
+  const [newIds, setNewIds] = useState<Set<string>>(() => new Set());
+  // Opening the tab refreshes a list that's more than a minute old, and counts what's new as seen.
   useEffect(() => {
-    void window.contacts.lendersOpened().then((lenders) => useContactsStore.setState({ lenders }));
+    void window.contacts.lendersOpened().then((lenders) => {
+      setNewIds(new Set(lenders.files.filter((f) => f.isNew).map((f) => f.submissionId)));
+      useContactsStore.setState({ lenders: { ...lenders, newCount: 0, files: lenders.files.map((f) => ({ ...f, isNew: false })) } });
+    });
   }, []);
+  const clientOf = (f: LenderBoardFile) => (f.clientContactId ? contacts.find((c) => c.id === f.clientContactId) : undefined);
+  const callClient = (c: Contact) => {
+    const number = preferredPhone(c, "call");
+    if (!number) return showToast(`No phone number for ${c.name}.`, "error");
+    void window.contacts.dial({ action: "call", phone: number.phone, contactId: c.id }).then((r) => (!r.ok ? showToast(r.error, "error") : r.message ? showToast(r.message) : undefined));
+  };
+  const emailClient = (c: Contact) => {
+    if (!c.email) return showToast(`No email address for ${c.name}.`, "error");
+    void window.contacts.email(c.email, c.id).then((r) => void (!r.ok && showToast(r.error, "error")));
+  };
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = { all: state.files.length, lender: 0, broker: 0, approved: 0 };
@@ -186,7 +202,8 @@ export function LendersList({ compact }: { compact: boolean }) {
                 <p className={cn("min-w-0 truncate font-medium leading-tight", compact ? "text-[13px]" : "text-sm")} title={f.dealName}>
                   {f.merchant}
                 </p>
-                {f.stale ? <span className="stale-chip shrink-0 rounded-full px-1.5 text-[11px] font-medium leading-[18px]">Follow up</span> : null}
+                {newIds.has(f.submissionId) || f.isNew ? <span className="chip-active shrink-0 rounded-full px-1.5 text-[11px] font-medium leading-[18px]">New</span> : null}
+                {f.stale ? <span className="stale-chip shrink-0 rounded-full px-1.5 text-[11px] font-medium leading-[18px]">{f.kind === "broker" ? "Send items" : "Follow up"}</span> : null}
                 <span className={cn("ml-auto shrink-0 pl-2 text-[11px] tabular-nums", f.stale ? "stale-text font-semibold" : "text-muted-foreground")} title={daysTitle(f)}>
                   {daysText(f)}
                 </span>
@@ -221,6 +238,21 @@ export function LendersList({ compact }: { compact: boolean }) {
                     {f.rep ? `Nudge ${f.rep.name.trim().split(/\s+/)[0]}` : "Nudge…"}
                   </button>
                 ) : null}
+                {(() => {
+                  const c = f.kind !== "lender" ? clientOf(f) : undefined;
+                  if (!c) return null;
+                  const first = c.name.trim().split(/\s+/)[0] || c.name;
+                  return (
+                    <>
+                      <button type="button" className={cn("fu-btn", f.kind === "approved" && "fu-btn-primary")} onClick={() => callClient(c)} aria-label={`Call ${c.name} about ${f.merchant}`} title={`Call ${c.name}`}>
+                        <Phone className="h-3 w-3" aria-hidden /> Call {first}
+                      </button>
+                      <button type="button" className="fu-btn" onClick={() => emailClient(c)} aria-label={`Email ${c.name} about ${f.merchant}`} title={c.email ? `Email ${c.email}` : `No email for ${c.name}`}>
+                        <Mail className="h-3 w-3" aria-hidden /> Email
+                      </button>
+                    </>
+                  );
+                })()}
                 {f.url ? (
                   <button type="button" className="fu-btn" onClick={() => open(f.url)} aria-label={`Open ${f.lender}'s submission for ${f.merchant} in Salesforce`}>
                     <ExternalLink className="h-3 w-3" aria-hidden /> Salesforce

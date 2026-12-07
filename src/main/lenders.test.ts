@@ -72,22 +72,55 @@ describe("Lenders tab", () => {
     await mod.initLenders((s) => states.push(s));
   });
 
-  it("lists recent files approved first with ages, amber only for files the lender has had too long", async () => {
+  it("lists recent files approved first with ages, amber for files waiting too long on the lender or on you", async () => {
     let s = await mod.refreshLenders();
     expect(s.files.map((f) => [f.submissionId, f.kind, f.days])).toEqual([[S3, "approved", 1], [S2, "broker", 5], [S1, "lender", 2]]); // Thanksgiving skipped
-    expect(s.staleCount).toBe(0); // 2 business days: not yet
+    const stale = (st: LendersState) => st.files.filter((f) => f.stale).map((f) => f.submissionId);
+    expect(stale(s)).toEqual([S2]); // the lender asked for items 5 business days ago; the UW file: 2 days, not yet
     expect(s.files.find((f) => f.submissionId === S1)).toMatchObject({ rep: { contactId: "c-ann", email: "ann@everest.com", picked: false }, url: `https://qcf.my.salesforce.com/${S1}` });
     expect(s.files.find((f) => f.submissionId === S3)?.offer?.amount).toBe(50000);
     vi.setSystemTime(new Date(2026, 11, 4, 10)); // Friday
     s = mod.getLendersState();
-    expect(s.staleCount).toBe(1);
-    expect(s.files.find((f) => f.stale)?.submissionId).toBe(S1);
+    expect(stale(s)).toEqual([S2, S1]);
     // Monday Dec 7, amber after 5 days: 4 business days (not yet), but 6 days if every day counts.
     vi.setSystemTime(new Date(2026, 11, 7, 10));
     state.settings.salesforce.lenderStaleDays = 5;
-    expect(mod.getLendersState().staleCount).toBe(0);
+    expect(stale(mod.getLendersState())).toEqual([S2]);
     state.settings.salesforce.lenderDayMode = "calendar";
-    expect(mod.getLendersState().staleCount).toBe(1);
+    expect(stale(mod.getLendersState())).toEqual([S2, S1]);
+  });
+
+  it("links approved and items files to the client on the deal, never lender files", async () => {
+    const dana: Contact = { ...createContact({ name: "Dana Whitfield", email: "dana@brightpath.com", phone: "5125550100" }, 2), id: "c-dana", sf: { kind: "contact", id: "0035g00000DaNaAAAV", accountId: "0015g00000BrIgHAAV", syncedAt: "x", topDeal: { id: "006A", name: "BrightPath - MCA", stage: "Submitted" } } };
+    state.contacts = [ann, bob, dana];
+    try {
+      const s = await mod.refreshLenders();
+      const client = (id: string) => s.files.find((f) => f.submissionId === id)?.clientContactId;
+      expect([client(S3), client(S2), client(S1)]).toEqual(["c-dana", "c-dana", undefined]);
+    } finally {
+      state.contacts = [ann, bob];
+    }
+  });
+
+  it("marks new approvals and item requests until you open the tab; the first board is the starting point", async () => {
+    let s = await mod.refreshLenders();
+    expect(s.newCount).toBe(0); // what's there when you connect isn't news
+    // The UW file is approved and a new items request arrives.
+    const next = board();
+    if (next.kind !== "ok") throw new Error("board");
+    next.subs = next.subs.map((x) => (x.id === S1 ? { ...x, status: "Approved" } : x));
+    next.subs.push({ id: "a0S5g00000Sub04AAA", opportunityId: "006A", status: "Requested Update", submitted: new Date(2026, 11, 3, 9).toISOString(), funderId: "0015g00000OnDeCAAV", funder: "OnDeck" });
+    reads.push(next);
+    s = await mod.refreshLenders();
+    expect(s.files.filter((f) => f.isNew).map((f) => f.submissionId).sort()).toEqual([S1, "a0S5g00000Sub04AAA"].sort());
+    expect(s.newCount).toBe(2);
+    // Opening the tab: this view still says what's new, and the badge clears.
+    reads.push(next);
+    vi.setSystemTime(new Date(2026, 11, 3, 10, 5));
+    const opened = await mod.lendersOpened();
+    expect(opened.newCount).toBe(2);
+    expect(mod.getLendersState().newCount).toBe(0);
+    expect(states.at(-1)?.newCount).toBe(0);
   });
 
   it("opens a follow-up email to the rep, then counts that as fresh contact", async () => {

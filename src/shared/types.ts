@@ -500,12 +500,18 @@ export interface LenderBoardFile extends LenderFile {
   choices: { contactId: string; name: string; company?: string; email: string }[];
   /** The day you last opened a follow-up email for this file. */
   draftOpenedOn?: string;
+  /** The client on the deal (a contact in the widget), for Call/Email on approved and items files. */
+  clientContactId?: string;
+  /** Approved, or the lender asked for items, since you last opened the tab. */
+  isNew: boolean;
 }
 
 export interface LendersState {
   files: LenderBoardFile[];
-  /** Files waiting on the lender too long (the tab's badge). */
+  /** Files waiting too long: on the lender, or on you for items. */
   staleCount: number;
+  /** New approvals and item requests since you last opened the tab. */
+  newCount: number;
   enabled: boolean;
   signedIn: boolean;
   /** "unavailable": this Salesforce has no lender submissions you can see; never shown as "nothing waiting". */
