@@ -20,6 +20,7 @@ import { applySyncChanges } from "@shared/merge";
 import { splitEmailText } from "@shared/emailText";
 import { singleFlight } from "@shared/autoSync";
 import type { ClientEmailPreview, MailMessageLite, ContactContext, M365Status, M365SyncSummary, PresenceAvailability, PresenceMap } from "@shared/types";
+import type { SentMessage } from "@shared/emailTracking";
 import { getState, photosDir, setContacts } from "./store";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
@@ -471,6 +472,22 @@ export async function fetchRecentMail(days: number, cap = 3000): Promise<MailMes
   await read("inbox");
   await read("sentitems");
   return out;
+}
+
+/**
+ * The newest Sent Items (HTML bodies included) for email open tracking, which finds its tracking image in
+ * each body. Uses the Mail.Read permission the sign-in already has.
+ */
+export async function fetchSentForTracking(days: number, top: number): Promise<SentMessage[]> {
+  const accessToken = await token();
+  if (!accessToken) throw new Error(status.lastError ?? "Sign in to Microsoft 365 first");
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const page = await graph<{ value: SentMessage[] }>(
+    accessToken,
+    `/me/mailFolders/sentitems/messages?$filter=sentDateTime ge ${since}&$orderby=sentDateTime desc&$top=${top}` +
+      "&$select=id,subject,toRecipients,ccRecipients,bccRecipients,sentDateTime,internetMessageId,conversationId,webLink,body",
+  );
+  return page?.value ?? [];
 }
 
 export function getPresence(): PresenceMap {

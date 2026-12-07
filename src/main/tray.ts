@@ -78,10 +78,11 @@ export function refreshTrayMenu(): void {
         broadcast(IPC.stateChanged, { settings: s, contacts: getState().contacts });
       },
     },
-    ...(settings.salesforce.proposalAlerts !== false
+    // One do-not-disturb for every pop-up: proposal views and email opens.
+    ...(settings.salesforce.proposalAlerts !== false || settings.emailTracking.enabled
       ? [
           {
-            label: "Do not disturb (proposal pop-ups)",
+            label: settings.emailTracking.enabled ? "Do not disturb (proposal and email pop-ups)" : "Do not disturb (proposal pop-ups)",
             type: "checkbox" as const,
             checked: Boolean(settings.salesforce.proposalMuted),
             click: async (item: Electron.MenuItem) => {

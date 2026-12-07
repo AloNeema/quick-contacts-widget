@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { DEFAULT_SETTINGS } from "@shared/defaults";
-import type { ClientsState, Contact, M365Status, LendersState, PendingCall, PresenceMap, ProposalAlertsState, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
+import type { ClientsState, Contact, EmailTrackingState, M365Status, LendersState, PendingCall, PresenceMap, ProposalAlertsState, SalesforceStatus, Settings, TodosState, UpdateStatus } from "@shared/types";
 
 interface ContactsState {
   ready: boolean;
@@ -17,6 +17,7 @@ interface ContactsState {
   todos: TodosState;
   pendingCall: PendingCall | null;
   proposals: ProposalAlertsState;
+  tracking: EmailTrackingState;
   lenders: LendersState;
   toast: { id: number; message: string; tone: "info" | "error" } | null;
   hydrate: () => Promise<void>;
@@ -35,6 +36,7 @@ let unsubscribeClients: (() => void) | null = null;
 let unsubscribeTodos: (() => void) | null = null;
 let unsubscribeCall: (() => void) | null = null;
 let unsubscribeProposals: (() => void) | null = null;
+let unsubscribeTracking: (() => void) | null = null;
 let unsubscribeLenders: (() => void) | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -53,6 +55,7 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
   todos: { items: [], openCount: 0, dismissedCount: 0, signedIn: false, fetching: false },
   pendingCall: null,
   proposals: { alerts: [], enabled: false, signedIn: false },
+  tracking: { enabled: false, connection: "none", alerts: [], changeSeq: 0 },
   lenders: { files: [], staleCount: 0, enabled: false, signedIn: false, availability: "unknown", offersAvailable: true, fetching: false, staleDays: 2, dayMode: "business" },
   toast: null,
   hydrate: async () => {
@@ -84,6 +87,9 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
     unsubscribeProposals?.();
     unsubscribeProposals = window.contacts.onProposalAlertsChanged((proposals) => set({ proposals }));
     void window.contacts.getProposalAlerts().then((proposals) => set({ proposals }));
+    unsubscribeTracking?.();
+    unsubscribeTracking = window.contacts.onEmailTrackingChanged((tracking) => set({ tracking }));
+    void window.contacts.getEmailTracking().then((tracking) => set({ tracking }));
     unsubscribeLenders?.();
     unsubscribeLenders = window.contacts.onLendersChanged((lenders) => set({ lenders }));
     void window.contacts.getLenders().then((lenders) => set({ lenders }));

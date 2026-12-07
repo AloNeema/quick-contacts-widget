@@ -2,7 +2,7 @@ import { app } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, DIALER_PRESETS } from "@shared/defaults";
+import { DEFAULT_EMAIL_TRACKING, DEFAULT_SETTINGS, DIALER_PRESETS } from "@shared/defaults";
 import type { Contact, PersistedState, Settings } from "@shared/types";
 import { normalizeOrder } from "@shared/merge";
 
@@ -103,6 +103,10 @@ export const settingsSchema = z.object({
   salesforce: z
     .object({ consumerKey: z.string().max(300), loginUrl: z.string().url().max(300), showDeals: z.boolean(), likeOnDone: z.boolean().optional(), logCalls: z.boolean().optional(), proposalAlerts: z.boolean().optional(), proposalWorkHoursOnly: z.boolean().optional(), proposalMuted: z.boolean().optional(), lenderBoard: z.boolean().optional(), lenderStaleDays: z.number().int().min(1).max(30).optional(), lenderDayMode: z.enum(["business", "calendar"]).optional() })
     .default(DEFAULT_SETTINGS.salesforce),
+  // Older setups saved before email tracking existed load with it off. The service must be https.
+  emailTracking: z
+    .object({ enabled: z.boolean(), apiBase: z.string().url().max(300).refine((u) => u.startsWith("https://"), "The tracking service must use https") })
+    .default(() => ({ ...DEFAULT_EMAIL_TRACKING })),
   dock: z
     .object({ enabled: z.boolean(), side: z.enum(["left", "right"]), y: z.number().optional(), height: z.number().optional(), width: z.number().optional(), reserveSpace: z.boolean().optional() })
     .default(DEFAULT_SETTINGS.dock),

@@ -5,6 +5,7 @@ import { SortMenu } from "./SortMenu";
 import { QuickAdd } from "./QuickAdd";
 import { CallLogCard } from "./CallLogCard";
 import { ProposalAlertCard, type AlertFocus, type FocusDone } from "./ProposalAlertCard";
+import { EmailOpenCard } from "./EmailOpenCard";
 import { TodoList } from "./TodoList";
 import { LendersList } from "./LendersList";
 import type { WidgetTab } from "@shared/ipc";
@@ -175,6 +176,18 @@ export function WidgetPanel() {
     () =>
       window.contacts.onProposalReveal((id) => {
         setAlertFocus({ id, known: Object.fromEntries(useContactsStore.getState().proposals.alerts.map((a) => [a.id, a.lastViewedAt])) });
+        if (dock.enabled) {
+          setDockExpanded(true);
+          void window.contacts.dockExpand(true);
+        }
+      }),
+    [dock.enabled],
+  );
+
+  // A pop-up for several email opens was clicked: open the panel, where the open card lists them.
+  useEffect(
+    () =>
+      window.contacts.onEmailOpenReveal(() => {
         if (dock.enabled) {
           setDockExpanded(true);
           void window.contacts.dockExpand(true);
@@ -416,6 +429,7 @@ export function WidgetPanel() {
         )}
 
         <ProposalAlertCard focus={alertFocus} onFocusDone={alertFocusDone} />
+        <EmailOpenCard />
         <CallLogCard />
 
         {toast ? (

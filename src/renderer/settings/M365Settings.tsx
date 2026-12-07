@@ -6,6 +6,7 @@ import { Label } from "@renderer/components/ui/label";
 import { Switch } from "@renderer/components/ui/switch";
 import { useContactsStore } from "@renderer/store/useContacts";
 import { TeamListSettings } from "./TeamListSettings";
+import { EmailTrackingSettings } from "./EmailTrackingSettings";
 
 export function M365Settings() {
   const m365 = useContactsStore((s) => s.settings.m365);
@@ -177,6 +178,8 @@ export function M365Settings() {
           </Button>
         </div>
       </section>
+
+      <EmailTrackingSettings />
     </div>
   );
 }
