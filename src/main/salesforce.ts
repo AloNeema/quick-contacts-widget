@@ -551,6 +551,12 @@ export type LenderBoardRead =
 /** More open lender files than this is more than a person's board; say so rather than show part of it. */
 const BOARD_MAX = 5000;
 const OFFER_CHUNK = 100;
+/**
+ * Only submissions touched recently: the board lists at most 90 days (lenderBoard OPEN_DAYS), and a
+ * file submitted or changed in that window was modified in it too. Keeps years of leftover open files
+ * from being re-read every 5 minutes.
+ */
+const BOARD_READ_DAYS = 100;
 
 export async function readLenderBoard(userId: string): Promise<LenderBoardRead> {
   if (!/^005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(userId)) return { kind: "error", message: "Couldn't read your Salesforce user.", rateLimited: false };
@@ -559,7 +565,7 @@ export async function readLenderBoard(userId: string): Promise<LenderBoardRead> 
   if (!shape.submissions) return { kind: "unavailable", reason: "Your Salesforce doesn't have lender submissions (the MCA app), or you can't see them." };
   const mine = `OwnerId = ${soqlStr(userId)} AND IsClosed = false`;
   try {
-    const oppQuery = (extra: string) => soqlAll<SfOpp & { Account?: { Name?: string } | null }>(`SELECT Id, Name, StageName, Account.Name${extra} FROM Opportunity WHERE ${mine}`);
+    const oppQuery = (extra: string) => soqlAll<SfOpp & { Account?: { Name?: string } | null }>(`SELECT Id, Name, StageName, AccountId, Account.Name${extra} FROM Opportunity WHERE ${mine}`);
     let oppRows;
     try {
       oppRows = await oppQuery(shape.substage ? ", Approval_Substage__c" : "");
@@ -568,10 +574,10 @@ export async function readLenderBoard(userId: string): Promise<LenderBoardRead> 
       orgShapePromise = null;
       oppRows = await oppQuery("");
     }
-    const opps: BoardOpportunity[] = oppRows.map((o) => ({ id: o.Id, name: o.Name, stage: o.StageName, substage: o.Approval_Substage__c ?? undefined, accountName: o.Account?.Name ?? undefined }));
+    const opps: BoardOpportunity[] = oppRows.map((o) => ({ id: o.Id, name: o.Name, stage: o.StageName, substage: o.Approval_Substage__c ?? undefined, accountId: (o as { AccountId?: string | null }).AccountId ?? undefined, accountName: o.Account?.Name ?? undefined }));
     // A semi-join on the deal lookup: only fields the War Room already reads, whatever the relationship is called.
     const subRows = await soqlAll<Record<string, unknown>>(
-      `SELECT ${SUBMISSION_FIELDS}, CreatedDate FROM McaApp__Submission__c WHERE McaApp__Opportunity__c IN (SELECT Id FROM Opportunity WHERE ${mine}) AND (McaApp__Status__c = null OR McaApp__Status__c NOT IN ('Declined', 'Funded', 'Closed')) ORDER BY McaApp__Date_Submitted__c ASC NULLS LAST, Id ASC`,
+      `SELECT ${SUBMISSION_FIELDS}, CreatedDate FROM McaApp__Submission__c WHERE McaApp__Opportunity__c IN (SELECT Id FROM Opportunity WHERE ${mine}) AND (McaApp__Status__c = null OR McaApp__Status__c NOT IN ('Declined', 'Funded', 'Closed')) AND LastModifiedDate = LAST_N_DAYS:${BOARD_READ_DAYS} ORDER BY McaApp__Date_Submitted__c ASC NULLS LAST, Id ASC`,
     );
     if (subRows.length > BOARD_MAX) return { kind: "error", message: `You have more than ${BOARD_MAX.toLocaleString()} open lender files; the board can't show them all.`, rateLimited: false };
     const subs: BoardSubmission[] = subRows.map((r) => ({ ...submissionFromRow(r), opportunityId: String(r.McaApp__Opportunity__c ?? ""), createdAt: typeof r.CreatedDate === "string" ? r.CreatedDate : undefined }));

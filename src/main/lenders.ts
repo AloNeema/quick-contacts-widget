@@ -13,6 +13,7 @@ import { singleFlight } from "@shared/autoSync";
 import type { DealOffer } from "@shared/dealStatus";
 import { buildMailtoUri } from "@shared/dialer";
 import { buildFiles, daysWaiting, isStale, localDay, matchRep, nudgeDraft, type BoardOpportunity, type BoardSubmission, type DayMode } from "@shared/lenderBoard";
+import { matchContact } from "@shared/proposalViews";
 import { salesforceRecordUrl } from "@shared/salesforceLinks";
 import type { LenderBoardFile, LendersState } from "@shared/types";
 import { getState } from "./store";
@@ -38,9 +39,15 @@ interface Saved {
   reps: Record<string, string>;
   /** Submission id -> the day you last opened a follow-up email for it. */
   drafts: Record<string, string>;
+  /** Approved and items files as they were when you last opened the tab (submission id -> status). */
+  seen: Record<string, string>;
+  /** False until the first board read: what's already there then isn't "new". */
+  seenReady: boolean;
 }
 
-const empty = (): Saved => ({ opps: [], subs: [], offers: [], offersAvailable: true, availability: "unknown", reps: {}, drafts: {} });
+const empty = (): Saved => ({ opps: [], subs: [], offers: [], offersAvailable: true, availability: "unknown", reps: {}, drafts: {}, seen: {}, seenReady: false });
+/** What counts as news on the board: an approval, or the lender asking you for items. */
+const newsworthy = (kind: string) => kind === "approved" || kind === "broker";
 let data: Saved = empty();
 let loaded = false;
 let fetching = false;
@@ -82,6 +89,8 @@ async function load(): Promise<void> {
       lastFetchAt: parsed.lastFetchAt,
       reps: obj<string>(parsed.reps),
       drafts: obj<string>(parsed.drafts),
+      seen: obj<string>(parsed.seen),
+      seenReady: parsed.seenReady === true,
     };
   } catch {
     /* first run */
@@ -123,10 +132,16 @@ export function getLendersState(): LendersState {
       ? buildFiles(data.opps, data.subs, data.offers, day).map((f) => {
           const { rep, candidates } = matchRep(f, contacts, data.reps);
           const draftOpenedOn = data.drafts[f.submissionId];
+          const opp = data.opps.find((o) => o.id === f.opportunityId);
+          const client = newsworthy(f.kind) ? matchContact(contacts, { opportunityId: f.opportunityId, accountId: opp?.accountId }) : undefined;
+          // Waiting on you for items ages too (no Nudge: it's yours to send).
+          const yoursTooLong = f.kind === "broker" && Boolean(f.since) && daysWaiting(f.since!, day, mode) > n;
           return {
             ...f,
             days: f.since ? daysWaiting(f.since, day, mode) : undefined,
-            stale: isStale(f, day, n, mode, draftOpenedOn),
+            stale: isStale(f, day, n, mode, draftOpenedOn) || yoursTooLong,
+            clientContactId: client?.id,
+            isNew: data.seenReady && newsworthy(f.kind) && data.seen[f.submissionId] !== (f.status ?? ""),
             url: salesforceRecordUrl(instance, f.submissionId),
             rep: rep?.email ? { contactId: rep.id, name: rep.name, email: rep.email, picked: Boolean(f.funderId && data.reps[f.funderId] === rep.id) } : undefined,
             choices: candidates.filter((c) => c.email).map((c) => ({ contactId: c.id, name: c.name, company: c.company, email: c.email! })),
@@ -137,6 +152,7 @@ export function getLendersState(): LendersState {
   return {
     files,
     staleCount: files.filter((f) => f.stale).length,
+    newCount: files.filter((f) => f.isNew).length,
     enabled: on,
     signedIn,
     availability: shown ? data.availability : "unknown",
@@ -192,6 +208,12 @@ async function performRefresh(): Promise<LendersState> {
       // Forget follow-ups for files that are gone.
       const open = new Set(r.subs.map((x) => x.id));
       for (const id of Object.keys(data.drafts)) if (!open.has(id)) delete data.drafts[id];
+      for (const id of Object.keys(data.seen)) if (!open.has(id)) delete data.seen[id];
+      // The first board after connecting is the starting point: nothing on it is "new".
+      if (!data.seenReady) {
+        markSeen();
+        data.seenReady = true;
+      }
       lastError = undefined;
     } else if (r.kind === "unavailable") {
       Object.assign(data, { opps: [], subs: [], offers: [], availability: "unavailable" as const, reason: r.reason, lastFetchAt: new Date().toISOString() });
@@ -218,11 +240,26 @@ export const refreshLenders: () => Promise<LendersState> = singleFlight(async ()
   return s;
 });
 
-/** The tab was opened: refresh if the list is more than a minute old. */
+/** Remember the approved and items files as they are now: they're no longer "new". */
+function markSeen(): void {
+  if (data.availability !== "ok") return;
+  for (const f of buildFiles(data.opps, data.subs, data.offers, today())) if (newsworthy(f.kind)) data.seen[f.submissionId] = f.status ?? "";
+}
+
+/**
+ * The tab was opened: what's new on it now has been seen (the rows keep their "New" mark until the tab
+ * is opened again). Refreshes if the list is more than a minute old.
+ */
 export async function lendersOpened(): Promise<LendersState> {
   await load();
   const age = data.lastFetchAt ? Date.now() - Date.parse(data.lastFetchAt) : Infinity;
-  return !ownerConfirmed || age > STALE_LIST_MS ? refreshLenders() : getLendersState();
+  const shown = !ownerConfirmed || age > STALE_LIST_MS ? await refreshLenders() : getLendersState();
+  if (ownerConfirmed && data.seenReady && shown.newCount) {
+    markSeen();
+    await save();
+    emit(); // the tab badge clears; the open tab keeps its "New" marks from `shown`
+  }
+  return shown;
 }
 
 /**

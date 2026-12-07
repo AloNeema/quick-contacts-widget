@@ -57,6 +57,8 @@ describe("lender board read", () => {
     expect(subs).toContain(`McaApp__Opportunity__c IN (SELECT Id FROM Opportunity WHERE OwnerId = '${ME}' AND IsClosed = false)`);
     expect(subs).toContain("NOT IN ('Declined', 'Funded', 'Closed')");
     expect(subs).not.toMatch(/LIMIT/);
+    expect(subs).toContain("LastModifiedDate = LAST_N_DAYS:100"); // years of leftover open files aren't re-read
+    expect(opps).toContain("AccountId"); // to find the client on approved files
     expect(offers).toContain(`McaApp__Submission__c IN ('${S3}')`);
   });
 

@@ -71,7 +71,7 @@ export function WidgetPanel() {
   const todoCount = useContactsStore((s) => s.todos.openCount);
   const lenders = useContactsStore((s) => s.lenders);
   const showLenders = lenders.enabled;
-  const lenderCount = lenders.staleCount;
+  const lenderCount = lenders.staleCount + lenders.newCount;
   const alertCount = useContactsStore((s) => (s.proposals.enabled ? s.proposals.alerts.length : 0));
   const [alertFocus, setAlertFocus] = useState<AlertFocus | undefined>(undefined);
   // Checked against the latest focus, so a call finishing late can't clear a newer pop-up's focus.

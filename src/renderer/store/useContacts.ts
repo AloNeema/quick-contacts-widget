@@ -56,7 +56,8 @@ export const useContactsStore = create<ContactsState>((set, get) => ({
   pendingCall: null,
   proposals: { alerts: [], enabled: false, signedIn: false },
   tracking: { enabled: false, connection: "none", alerts: [], changeSeq: 0 },
-  lenders: { files: [], staleCount: 0, enabled: false, signedIn: false, availability: "unknown", offersAvailable: true, fetching: false, staleDays: 2, dayMode: "business" },
+  lenders: { files: [], staleCount: 0,
+    newCount: 0, enabled: false, signedIn: false, availability: "unknown", offersAvailable: true, fetching: false, staleDays: 2, dayMode: "business" },
   toast: null,
   hydrate: async () => {
     const state = await window.contacts.getState();

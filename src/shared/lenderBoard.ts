@@ -138,6 +138,7 @@ export function daysWaiting(since: string, today: string, mode: DayMode): number
 export interface BoardOpportunity {
   id: string;
   name: string;
+  accountId?: string;
   stage?: string;
   substage?: string;
   accountName?: string;

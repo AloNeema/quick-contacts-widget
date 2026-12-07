@@ -67,7 +67,7 @@ if (!gotLock) {
     void initTodos((s) => broadcast(IPC.todosChanged, s));
     void initLenders((s) => {
       broadcast(IPC.lendersChanged, s);
-      setTrayLenders(s.staleCount);
+      setTrayLenders(s.staleCount + s.newCount);
     });
     // Clicking a pop-up shows the widget (opening the docked strip) on that alert.
     const reveal = (channel: string, id: string) => {
