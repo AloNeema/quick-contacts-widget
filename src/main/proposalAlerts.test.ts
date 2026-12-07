@@ -276,7 +276,7 @@ describe("proposal alerts", () => {
     const real = dir;
     dir = path.join(real, "not-yet");
     posts = [opened("0D5A", 1)];
-    let s = await mod.checkProposalViews();
+    const s = await mod.checkProposalViews();
     expect(notifications).toHaveLength(1);
     expect(s.error).toMatch(/Couldn't save alert history/);
     expect((await mod.dismissProposalAlerts([])).alerts).toEqual([]); // closing still works

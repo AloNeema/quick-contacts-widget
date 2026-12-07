@@ -71,7 +71,7 @@ export function ContactRow({ contact, photosBaseUrl, compact, open, onToggle, re
         <div className="relative h-[18px] text-xs leading-[18px] text-muted-foreground">
           <p className="absolute inset-0 flex items-center gap-1.5 transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0">
             {deal ? (
-              <span className="deal-pill min-w-0 max-w-[75%] shrink truncate rounded-full px-1.5 text-[11px] font-medium leading-[16px]" title={`${deal.name} · ${dealLine(deal)}${deal.summary?.best?.funder ? ` (best from ${deal.summary.best.funder})` : ""}`}>
+              <span className="deal-pill max-w-[75%] shrink-0 truncate rounded-full px-1.5 text-[11px] font-medium leading-[16px]" title={`${deal.name} · ${dealLine(deal)}${deal.summary?.best?.funder ? ` (best from ${deal.summary.best.funder})` : ""}`}>
                 {dealLine(deal)}
               </span>
             ) : null}
