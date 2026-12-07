@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { callCopiesNumber } from "@shared/dialer";
 import { Briefcase, ExternalLink, Inbox, Loader2, Mail, MoreHorizontal, Paperclip, Phone, RefreshCw, Reply, Search, UserCheck, UserPlus, UserX, X } from "lucide-react";
 import type { ClientItem, ClientReason, Contact } from "@shared/types";
@@ -9,8 +9,10 @@ import { cn } from "@renderer/lib/utils";
 import { useContactsStore } from "@renderer/store/useContacts";
 import { Avatar } from "./Avatar";
 import { EmailPreview } from "./EmailPreview";
+import { EmailOpensList } from "./EmailOpensList";
 
-export type ClientFilter = "all" | "waiting" | "new";
+/** "opens": recent tracked emails and their opens (only while email tracking is on and connected). */
+export type ClientFilter = "all" | "waiting" | "new" | "opens";
 
 /** Plain-language version of a scan error, with the technical detail kept for the tooltip. */
 function friendlyError(raw: string): string {
@@ -29,8 +31,11 @@ const REASON: Record<ClientReason, { label: string; Icon: typeof Mail }> = {
 };
 
 /** The Clients tab: people outside the company who emailed you, newest first. */
-export function ClientsList({ photosBaseUrl, compact, filter, onFilterChange }: { photosBaseUrl: string; compact: boolean; filter: ClientFilter; onFilterChange: (f: ClientFilter) => void }) {
+export function ClientsList({ photosBaseUrl, compact, filter: chosen, onFilterChange }: { photosBaseUrl: string; compact: boolean; filter: ClientFilter; onFilterChange: (f: ClientFilter) => void }) {
   const state = useContactsStore((s) => s.clients);
+  const showOpens = useContactsStore((s) => s.tracking.enabled && s.tracking.connection === "connected");
+  // Email opens disappears when tracking is turned off or disconnected; the list falls back to All.
+  const filter: ClientFilter = chosen === "opens" && !showOpens ? "all" : chosen;
   const contacts = useContactsStore((s) => s.contacts);
   const m365 = useContactsStore((s) => s.m365);
   const cfg = useContactsStore((s) => s.settings.clients);
@@ -138,17 +143,59 @@ export function ClientsList({ photosBaseUrl, compact, filter, onFilterChange }: 
     });
   };
 
+  const chips = (
+    <div className="no-drag flex gap-1.5 overflow-x-auto px-3 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Show">
+      {(
+        [
+          ["all", "All"],
+          ["waiting", "Waiting on you"],
+          ["new", "New"],
+          ...(showOpens ? ([["opens", "Email opens"]] as const) : []),
+        ] as const
+      ).map(([f, label]) => (
+        <button
+          key={f}
+          type="button"
+          aria-pressed={filter === f}
+          onClick={() => onFilterChange(f)}
+          className={cn("chip inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors", filter === f ? "chip-active" : "text-muted-foreground hover:text-foreground")}
+        >
+          {label} {f === "opens" ? null : <span className="tabular-nums opacity-80">{counts[f]}</span>}
+        </button>
+      ))}
+    </div>
+  );
+  // Email opens works without the inbox scan (it reads the tracking service), so it comes before those checks.
+  if (filter === "opens") {
+    return (
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+        {chips}
+        <EmailOpensList compact={compact} />
+      </div>
+    );
+  }
+  /** With tracking on, the chips stay above the empty states so Email opens is still one click away. */
+  const withChips = (empty: ReactNode) =>
+    showOpens ? (
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+        {chips}
+        {empty}
+      </div>
+    ) : (
+      empty
+    );
+
   if (!cfg.enabled) {
-    return <Empty title="Clients list is off" body="Turn it on in Settings › Microsoft 365." action={["Open settings", () => void window.contacts.openSettings("m365")]} />;
+    return withChips(<Empty title="Clients list is off" body="Turn it on in Settings › Microsoft 365." action={["Open settings", () => void window.contacts.openSettings("m365")]} />);
   }
   // Signed out with nothing cached: invite sign-in. With a cached list, keep showing it (with a banner below).
   if (!m365.signedIn && state.items.length === 0) {
-    return (
+    return withChips(
       <Empty
         title="Connect your inbox"
         body="Sign in to Microsoft 365 and the widget will list the clients who've emailed you, newest first."
         action={["Sign in", () => void window.contacts.openSettings("m365")]}
-      />
+      />,
     );
   }
 
@@ -296,25 +343,7 @@ export function ClientsList({ photosBaseUrl, compact, filter, onFilterChange }: 
           {state.scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
         </button>
       </div>
-      <div className="no-drag flex gap-1.5 overflow-x-auto px-3 pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Show">
-        {(
-          [
-            ["all", "All"],
-            ["waiting", "Waiting on you"],
-            ["new", "New"],
-          ] as const
-        ).map(([f, label]) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={filter === f}
-            onClick={() => onFilterChange(f)}
-            className={cn("chip inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors", filter === f ? "chip-active" : "text-muted-foreground hover:text-foreground")}
-          >
-            {label} <span className="tabular-nums opacity-80">{counts[f]}</span>
-          </button>
-        ))}
-      </div>
+      {chips}
       <div className="no-drag flex items-center gap-2 px-3.5 pb-1.5">
         <p className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" aria-live="polite">
           {state.scanning

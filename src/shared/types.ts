@@ -1,6 +1,7 @@
 import type { DealOffer, DealSubmission, DealSummary } from "./dealStatus";
 import type { ChatterTodo } from "./chatterTodo";
 import type { ProposalAlertRecord } from "./proposalViews";
+import type { EmailOpenRecord, TrackedEmail } from "./emailTracking";
 import type { DayMode, LenderFile } from "./lenderBoard";
 /** Shared data model for the QCF Contacts widget (main, preload and renderer). */
 
@@ -354,6 +355,13 @@ export interface ClientsState {
   error?: string;
 }
 
+/** Email open tracking (Outlook add-in + tracking service). The key itself is stored encrypted, never here. */
+export interface EmailTrackingSettings {
+  enabled: boolean;
+  /** The tracking service; the saved key is only ever sent to the base it was connected with. */
+  apiBase: string;
+}
+
 export interface Settings {
   schemaVersion: 1;
   /** Order of the widget list. Pinned contacts always stay on top. */
@@ -365,6 +373,7 @@ export interface Settings {
   /** Check GitHub Releases for new versions (packaged app only). */
   autoUpdate: boolean;
   salesforce: SalesforceSettings;
+  emailTracking: EmailTrackingSettings;
   dialer: DialerProvider;
   /** Electron accelerator that shows the widget and focuses search, "" to disable. */
   hotkey: string;
@@ -448,6 +457,34 @@ export interface ProposalAlertsState {
   lastCheckAt?: string;
   error?: string;
 }
+
+/** A client opened a tracked email: one per email, newest first. The link stays in the main process. */
+export interface EmailOpenAlert extends Omit<EmailOpenRecord, "webLink"> {
+  /** The email has an Outlook on the web link the widget may open. */
+  canOpen: boolean;
+}
+
+export interface EmailTrackingState {
+  enabled: boolean;
+  /** none: no key saved; connected: a key is saved for this service; invalid: the service refused it. */
+  connection: "none" | "connected" | "invalid";
+  /** The account the key belongs to, as the service names it. */
+  email?: string | null;
+  trackingReady?: boolean;
+  /** Open alerts (closed ones are left out), newest first. */
+  alerts: EmailOpenAlert[];
+  lastCheckAt?: string;
+  error?: string;
+  /** Goes up after a check that found new opens, so an open list re-reads. */
+  changeSeq: number;
+}
+
+/** A tracked email for the opens list (the link stays in the main process). */
+export interface TrackedEmailRow extends Omit<TrackedEmail, "webLink"> {
+  canOpen: boolean;
+}
+
+export type TrackedEmailsResult = { ok: true; emails: TrackedEmailRow[]; fetchedAt: string } | { ok: false; error: string };
 
 /** One file on the Lenders tab, with what the panel needs to draw and act on it. */
 export interface LenderBoardFile extends LenderFile {

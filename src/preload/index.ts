@@ -109,6 +109,22 @@ const api: ContactsApi = {
     ipcRenderer.on(IPC.proposalReveal, listener);
     return () => ipcRenderer.removeListener(IPC.proposalReveal, listener);
   },
+  getEmailTracking: () => ipcRenderer.invoke(IPC.trackingGet),
+  connectEmailTracking: (key) => ipcRenderer.invoke(IPC.trackingConnect, key),
+  disconnectEmailTracking: () => ipcRenderer.invoke(IPC.trackingDisconnect),
+  dismissEmailOpens: (ids) => ipcRenderer.invoke(IPC.trackingDismiss, ids),
+  listTrackedEmails: () => ipcRenderer.invoke(IPC.trackingList),
+  openTrackedEmail: (id) => ipcRenderer.invoke(IPC.trackingOpen, id),
+  onEmailTrackingChanged: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on(IPC.trackingChanged, listener);
+    return () => ipcRenderer.removeListener(IPC.trackingChanged, listener);
+  },
+  onEmailOpenReveal: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, id: string) => cb(id);
+    ipcRenderer.on(IPC.trackingReveal, listener);
+    return () => ipcRenderer.removeListener(IPC.trackingReveal, listener);
+  },
   onSfStatusChanged: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
     ipcRenderer.on(IPC.sfStatusChanged, listener);

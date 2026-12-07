@@ -1,4 +1,4 @@
-import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, LendersState, PendingCall, ProposalAlertsState, Settings, TeamListStatus, TodosState, UpdateStatus } from "./types";
+import type { ClientEmailPreview, ClientsState, Contact, ContactContext, DialAction, EmailTrackingState, ImportFile, IncomingContact, M365Status, M365SyncSummary, MergeOptions, MergeSummary, PresenceMap, SalesforceDeals, SalesforceStatus, SalesforceSyncSummary, LendersState, PendingCall, ProposalAlertsState, Settings, TeamListStatus, TodosState, TrackedEmailsResult, UpdateStatus } from "./types";
 import type { CallLogInput } from "./callLog";
 
 export const IPC = {
@@ -71,6 +71,14 @@ export const IPC = {
   proposalsDismiss: "proposals:dismiss",
   proposalsChanged: "proposals:changed",
   proposalReveal: "proposals:reveal",
+  trackingGet: "tracking:get",
+  trackingConnect: "tracking:connect",
+  trackingDisconnect: "tracking:disconnect",
+  trackingDismiss: "tracking:dismiss",
+  trackingList: "tracking:list",
+  trackingOpen: "tracking:open",
+  trackingChanged: "tracking:changed",
+  trackingReveal: "tracking:reveal",
   lendersGet: "lenders:get",
   lendersOpened: "lenders:opened",
   lendersRefresh: "lenders:refresh",
@@ -191,6 +199,20 @@ export interface ContactsApi {
   onProposalAlertsChanged(cb: (state: ProposalAlertsState) => void): () => void;
   /** The pop-up was clicked: show that alert. */
   onProposalReveal(cb: (dealId: string) => void): () => void;
+  /** Email open tracking: status and open alerts. The tracking key never comes back from the main process. */
+  getEmailTracking(): Promise<EmailTrackingState>;
+  /** Check a pasted tracking key with the service and keep it encrypted on this PC. */
+  connectEmailTracking(key: string): Promise<{ ok: true; state: EmailTrackingState } | { ok: false; error: string }>;
+  disconnectEmailTracking(): Promise<EmailTrackingState>;
+  /** Close open alerts with X; no ids closes all of them. */
+  dismissEmailOpens(ids: string[]): Promise<EmailTrackingState>;
+  /** Recent tracked emails with their open counts, newest activity first. */
+  listTrackedEmails(): Promise<TrackedEmailsResult>;
+  /** Open a tracked email in Outlook on the web (only Outlook links are opened). */
+  openTrackedEmail(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  onEmailTrackingChanged(cb: (state: EmailTrackingState) => void): () => void;
+  /** A pop-up for several opens was clicked: show the widget. */
+  onEmailOpenReveal(cb: (emailId: string) => void): () => void;
   onSfStatusChanged(cb: (status: SalesforceStatus) => void): () => void;
   onUpdateStatusChanged(cb: (status: UpdateStatus) => void): () => void;
   onStateChanged(cb: (state: { settings: Settings; contacts: Contact[] }) => void): () => void;

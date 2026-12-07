@@ -1,4 +1,5 @@
-import type { Appearance, DialerProvider, ClientSettings, M365Settings, SalesforceSettings, Settings } from "./types";
+import type { Appearance, DialerProvider, ClientSettings, EmailTrackingSettings, M365Settings, SalesforceSettings, Settings } from "./types";
+import { DEFAULT_TRACKING_API_BASE } from "./emailTracking";
 
 export const DIALER_PRESETS: Record<Exclude<DialerProvider["id"], "custom">, DialerProvider> = {
   talkdesk: {
@@ -68,6 +69,8 @@ export const DEFAULT_SALESFORCE: SalesforceSettings = { consumerKey: "", loginUr
 export const SALESFORCE_REDIRECT_URI = "http://localhost:48217/callback";
 export const SALESFORCE_SCOPES = "api refresh_token openid";
 
+export const DEFAULT_EMAIL_TRACKING: EmailTrackingSettings = { enabled: false, apiBase: DEFAULT_TRACKING_API_BASE };
+
 export const DEFAULT_CLIENTS: ClientSettings = {
   enabled: true,
   lookbackDays: 60,
@@ -86,6 +89,7 @@ export const DEFAULT_SETTINGS: Settings = {
   m365: DEFAULT_M365,
   autoUpdate: true,
   salesforce: DEFAULT_SALESFORCE,
+  emailTracking: DEFAULT_EMAIL_TRACKING,
   dock: { enabled: false, side: "right" },
   alwaysOnTop: false,
   launchAtLogin: false,

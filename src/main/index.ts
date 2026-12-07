@@ -18,6 +18,7 @@ import { refreshLogos } from "./logos";
 import { initClients } from "./clients";
 import { initTodos } from "./chatter";
 import { initProposalAlerts } from "./proposalAlerts";
+import { initEmailTracking } from "./emailTracking";
 import { initLenders } from "./lenders";
 import { setTrayBadge, setTrayLenders } from "./tray";
 import { broadcast } from "./windows";
@@ -68,18 +69,23 @@ if (!gotLock) {
       broadcast(IPC.lendersChanged, s);
       setTrayLenders(s.staleCount);
     });
+    // Clicking a pop-up shows the widget (opening the docked strip) on that alert.
+    const reveal = (channel: string, id: string) => {
+      const existing = getWidgetWindow();
+      const win = existing ?? createWidgetWindow();
+      win.show();
+      win.focus();
+      const send = () => win.webContents.send(channel, id);
+      if (existing && !win.webContents.isLoading()) send();
+      else win.webContents.once("did-finish-load", () => setTimeout(send, 500));
+    };
     void initProposalAlerts({
       onChange: (s) => broadcast(IPC.proposalsChanged, s),
-      // Clicking the pop-up shows the widget (opening the docked strip) on that alert.
-      onReveal: (id) => {
-        const existing = getWidgetWindow();
-        const win = existing ?? createWidgetWindow();
-        win.show();
-        win.focus();
-        const send = () => win.webContents.send(IPC.proposalReveal, id);
-        if (existing && !win.webContents.isLoading()) send();
-        else win.webContents.once("did-finish-load", () => setTimeout(send, 500));
-      },
+      onReveal: (id) => reveal(IPC.proposalReveal, id),
+    });
+    void initEmailTracking({
+      onChange: (s) => broadcast(IPC.trackingChanged, s),
+      onReveal: (id) => reveal(IPC.trackingReveal, id),
     });
     void initClients((s) => {
       broadcast(IPC.clientsChanged, s);

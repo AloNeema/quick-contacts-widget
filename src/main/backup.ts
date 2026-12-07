@@ -133,7 +133,7 @@ export async function applyPendingRestore(profile: string, version: string): Pro
   }
   // Restore does not transfer sign-ins. Archive existing sessions locally so a
   // restored configuration cannot use an unrelated Salesforce/Microsoft account.
-  for (const name of ["m365-token-cache.bin", "salesforce-tokens.bin", "clients.json", "logo-index.json"]) {
+  for (const name of ["m365-token-cache.bin", "salesforce-tokens.bin", "mail-tracking-key.bin", "clients.json", "logo-index.json"]) {
     try { await fs.rename(path.join(profile, name), path.join(profile, `${name}.before-restore-${stamp}`)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }

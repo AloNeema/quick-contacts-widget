@@ -38,6 +38,8 @@ import { sfDeals, sfRefreshStatus, sfSignIn, sfSignOut, sfSync } from "./salesfo
 import { getTodosState, refreshTodos, replyToTodo, salesforceChangedForTodos, setTodoDone, updateTodos } from "./chatter";
 import { contactsChangedForLenders, getLendersState, lendersOpened, nudgeLender, refreshLenders, salesforceChangedForLenders, setLenderRep } from "./lenders";
 import { checkProposalViews, dismissProposalAlerts, getProposalAlertsState, proposalSettingsChanged, salesforceChangedForProposals } from "./proposalAlerts";
+import { connectEmailTracking, disconnectEmailTracking, dismissEmailOpens, emailTrackingSettingsChanged, getEmailTrackingState, listTrackedEmails, openTrackedEmail } from "./emailTracking";
+import { TRACKING_KEY_RE } from "@shared/emailTracking";
 
 const incomingSchema = z.object({
   name: z.string().min(1),
@@ -202,6 +204,7 @@ export function registerIpc(): void {
       if (patch.salesforce.proposalAlerts !== false && prev.salesforce.proposalAlerts === false) void checkProposalViews();
       if (patch.salesforce.lenderBoard !== false && prev.salesforce.lenderBoard === false) void refreshLenders();
     }
+    if (patch.emailTracking) emailTrackingSettingsChanged();
     if (patch.companyLogos === true && !prev.companyLogos) refreshLogosSoon();
     if (patch.clients) rescheduleClients();
     if (patch.m365) {
@@ -330,6 +333,17 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.proposalsGet, () => getProposalAlertsState());
   ipcMain.handle(IPC.proposalsCheck, () => checkProposalViews());
   ipcMain.handle(IPC.proposalsDismiss, (_e, ids: unknown) => dismissProposalAlerts(z.array(z.string().regex(/^[a-zA-Z0-9]{15,18}$/)).max(500).parse(ids)));
+  ipcMain.handle(IPC.trackingGet, () => getEmailTrackingState());
+  // The key is checked here before anything is sent; a malformed one never reaches the network.
+  ipcMain.handle(IPC.trackingConnect, async (_e, raw: unknown) => {
+    const key = z.string().trim().regex(TRACKING_KEY_RE).safeParse(raw);
+    if (!key.success) return { ok: false, error: "That doesn't look like a tracking key. Copy it again from the Offer Tool: it starts with qcftk_." };
+    return connectEmailTracking(key.data);
+  });
+  ipcMain.handle(IPC.trackingDisconnect, () => disconnectEmailTracking());
+  ipcMain.handle(IPC.trackingDismiss, (_e, ids: unknown) => dismissEmailOpens(z.array(z.string().min(1).max(200)).max(500).parse(ids)));
+  ipcMain.handle(IPC.trackingList, () => listTrackedEmails());
+  ipcMain.handle(IPC.trackingOpen, (_e, id: unknown) => openTrackedEmail(z.string().min(1).max(200).parse(id)));
   ipcMain.handle(IPC.todosGet, () => getTodosState());
   ipcMain.handle(IPC.todosRefresh, () => refreshTodos());
   ipcMain.handle(IPC.todosSetDone, (_e, id: unknown, done: unknown) => setTodoDone(z.string().min(1).max(64).parse(id), z.boolean().parse(done)));
