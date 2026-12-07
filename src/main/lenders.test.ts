@@ -72,9 +72,9 @@ describe("Lenders tab", () => {
     await mod.initLenders((s) => states.push(s));
   });
 
-  it("lists files oldest wait first with ages, amber only for files the lender has had too long", async () => {
+  it("lists recent files approved first with ages, amber only for files the lender has had too long", async () => {
     let s = await mod.refreshLenders();
-    expect(s.files.map((f) => [f.submissionId, f.kind, f.days])).toEqual([[S2, "broker", 5], [S1, "lender", 2], [S3, "approved", 1]]); // Thanksgiving skipped
+    expect(s.files.map((f) => [f.submissionId, f.kind, f.days])).toEqual([[S3, "approved", 1], [S2, "broker", 5], [S1, "lender", 2]]); // Thanksgiving skipped
     expect(s.staleCount).toBe(0); // 2 business days: not yet
     expect(s.files.find((f) => f.submissionId === S1)).toMatchObject({ rep: { contactId: "c-ann", email: "ann@everest.com", picked: false }, url: `https://qcf.my.salesforce.com/${S1}` });
     expect(s.files.find((f) => f.submissionId === S3)?.offer?.amount).toBe(50000);

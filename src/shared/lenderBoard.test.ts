@@ -63,7 +63,7 @@ describe("lender board: files", () => {
   ];
   const sub = (id: string, opportunityId: string, status: string, extra: Partial<BoardSubmission> = {}): BoardSubmission => ({ id, opportunityId, status, funderId: `001${id}`, funder: `Lender ${id}`, ...extra });
 
-  it("lists open files oldest wait first, with the best usable offer on approved ones", () => {
+  it("lists recent open files, approved first and newest first, with the best usable offer on approved ones", () => {
     const subs = [
       sub("s1", "006A", "UW", { submitted: noon(2026, 12, 3) }),
       sub("s2", "006A", "Approved", { submitted: noon(2026, 11, 30), statusDate: "2026-12-02" }),
@@ -78,12 +78,39 @@ describe("lender board: files", () => {
       { id: "o2", submissionId: "s2", funderId: "001s2", amount: 90000, approvedOn: "2026-12-02", status: "Removed" },
       { id: "o3", submissionId: "s1", funderId: "001s1", amount: 99000, approvedOn: "2026-12-02" }, // on a UW file: no amount shown
     ];
-    const files = buildFiles(opps, subs, offers);
-    expect(files.map((f) => f.submissionId)).toEqual(["s4", "s2", "s1", "s7"]);
+    const files = buildFiles(opps, subs, offers, "2026-12-07");
+    expect(files.map((f) => f.submissionId)).toEqual(["s7", "s2", "s1", "s4"]);
     expect(files.find((f) => f.submissionId === "s2")).toMatchObject({ kind: "approved", offer: { amount: 50000 }, merchant: "BrightPath LLC", since: "2026-12-02", sinceFrom: "status" });
     expect(files.find((f) => f.submissionId === "s1")).toMatchObject({ kind: "lender", offer: undefined });
     expect(files.find((f) => f.submissionId === "s7")).toMatchObject({ approvedNoTerms: true });
     expect(files.find((f) => f.submissionId === "s4")).toMatchObject({ accepted: true, merchant: "Kestrel Trucking" });
+  });
+});
+
+describe("lender board: only recent files", () => {
+  const opps = [{ id: "006A", name: "BrightPath", stage: "Submitted" }];
+  const sub = (id: string, status: string, extra: Partial<BoardSubmission> = {}): BoardSubmission => ({ id, opportunityId: "006A", status, funder: `Lender ${id}`, ...extra });
+
+  it("drops files and approvals more than 30 days old, and files with no date", () => {
+    const subs = [
+      sub("fresh", "UW", { submitted: noon(2026, 12, 1) }),
+      sub("edge", "UW", { submitted: noon(2026, 11, 7) }), // exactly 30 days
+      sub("old", "UW", { submitted: noon(2020, 1, 10) }), // the 2,000-day files
+      sub("expired", "Approved", { submitted: noon(2026, 10, 1), statusDate: "2026-11-06" }), // approved 31 days ago
+      sub("approved", "Approved", { submitted: noon(2026, 10, 1), statusDate: "2026-11-20" }), // old submission, recent approval
+      sub("undated", "UW"),
+    ];
+    expect(buildFiles(opps, subs, [], "2026-12-07").map((f) => f.submissionId)).toEqual(["approved", "fresh", "edge"]);
+  });
+
+  it("puts the most recent approval at the top", () => {
+    const subs = [
+      sub("a1", "Approved", { statusDate: "2026-11-15" }),
+      sub("u1", "UW", { submitted: noon(2026, 12, 6) }),
+      sub("a2", "Contracts", { statusDate: "2026-12-04" }),
+      sub("b1", "Items Missing", { statusDate: "2026-12-01" }),
+    ];
+    expect(buildFiles(opps, subs, [], "2026-12-07").map((f) => f.submissionId)).toEqual(["a2", "a1", "b1", "u1"]);
   });
 });
 
