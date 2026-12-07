@@ -86,7 +86,16 @@ describe("alerts", () => {
     expect(back.alerts[0]).toMatchObject({ dismissedAt: undefined, views: 1 });
     expect(back.pop).toBe(false); // it popped 7 minutes ago
     expect(dismissAlerts(first, ["006Z"], now)[0].dismissedAt).toBeUndefined();
-    expect(pruneAlerts(first, now + 25 * 3_600_000)).toEqual([]);
+    expect(pruneAlerts(closed, now + 25 * 3_600_000)).toEqual([]); // closed: gone after a day
+    expect(pruneAlerts(first, now + 25 * 3_600_000)).toHaveLength(1); // not closed: still waiting
+  });
+
+  it("keeps an alert you haven't closed over a weekend, and drops it after four days", () => {
+    const friday = Date.parse("2026-12-04T23:00:00Z");
+    const alerts = recordView([], { ...view(0), createdAt: new Date(friday).toISOString() }, friday).alerts;
+    const monday = Date.parse("2026-12-07T14:00:00Z");
+    expect(pruneAlerts(alerts, monday)).toHaveLength(1);
+    expect(pruneAlerts(alerts, friday + 4 * 24 * 3_600_000 + 60_000)).toEqual([]);
   });
 
   it("keeps the newest details and sorts newest deal first", () => {

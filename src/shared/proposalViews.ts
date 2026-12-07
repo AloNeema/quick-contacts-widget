@@ -132,6 +132,8 @@ export interface ProposalAlertRecord {
 export const POP_WITHIN_MS = 10 * 60_000; // only views this recent pop up (no floods after sleep or restart)
 export const RENOTIFY_AFTER_MS = 60 * 60_000; // one pop-up per deal per hour
 export const KEEP_ALERT_MS = 24 * 3_600_000;
+/** An alert you haven't closed waits this long, so a Friday-evening open is still there on Monday (and Tuesday). */
+export const KEEP_UNSEEN_ALERT_MS = 4 * 24 * 3_600_000;
 
 /**
  * The pop-up rule every alert follows (proposal views, email opens): the event at `at` is recent, the
@@ -199,9 +201,16 @@ export function dismissAlerts<T extends AlertTimes>(alerts: T[], ids: string[], 
   return alerts.map((a) => (!a.dismissedAt && (!ids.length || ids.includes(a.id)) ? { ...a, dismissedAt: at < a.lastViewedAt ? a.lastViewedAt : at } : a));
 }
 
-/** Drop alerts nobody has looked at in a day. */
+/**
+ * Drop old alerts: one you closed goes a day after its last view; one you haven't closed waits
+ * KEEP_UNSEEN_ALERT_MS, so nothing that came in after hours or over a weekend is lost before you see it.
+ */
 export function pruneAlerts<T extends AlertTimes>(alerts: T[], now: number): T[] {
-  return alerts.filter((a) => now - Date.parse(a.lastViewedAt) <= KEEP_ALERT_MS && now - Date.parse(a.notifiedAt ?? a.lastViewedAt) <= KEEP_ALERT_MS * 2);
+  return alerts.filter((a) =>
+    a.dismissedAt
+      ? now - Date.parse(a.lastViewedAt) <= KEEP_ALERT_MS && now - Date.parse(a.notifiedAt ?? a.lastViewedAt) <= KEEP_ALERT_MS * 2
+      : now - Date.parse(a.lastViewedAt) <= KEEP_UNSEEN_ALERT_MS,
+  );
 }
 
 /** Salesforce SOQL datetime literal: UTC, unquoted, no milliseconds. */
