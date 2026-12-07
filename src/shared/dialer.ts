@@ -48,10 +48,20 @@ export function buildDialUri(provider: DialerProvider, action: DialAction, e164:
   return uri;
 }
 
-export function buildMailtoUri(email: string): string {
+/**
+ * mailto: link, optionally a prepared draft. With a draft the address may be left empty so you pick
+ * the recipient in your mail app. Classic Outlook cuts links past about 2,000 characters.
+ */
+export function buildMailtoUri(email: string, draft?: { subject?: string; body?: string }): string {
   const v = email.trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) throw new DialerError("Invalid email address");
-  return `mailto:${encodeURIComponent(v).replace("%40", "@")}`;
+  if ((v || !draft) && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) throw new DialerError("Invalid email address");
+  const params = [
+    draft?.subject ? `subject=${encodeURIComponent(draft.subject)}` : "",
+    draft?.body ? `body=${encodeURIComponent(draft.body.replace(/\r?\n/g, "\r\n"))}` : "",
+  ].filter(Boolean);
+  const uri = `mailto:${v ? encodeURIComponent(v).replace("%40", "@") : ""}${params.length ? `?${params.join("&")}` : ""}`;
+  if (uri.length > 2000) throw new DialerError("That email draft is too long to open");
+  return uri;
 }
 
 const LINK_HOSTS = [/(^|\.)linkedin\.com$/i, /(^|\.)outlook\.office\.com$/i, /(^|\.)outlook\.office365\.com$/i, /(^|\.)outlook\.live\.com$/i, /(^|\.)teams\.microsoft\.com$/i, /(^|\.)teams\.cloud\.microsoft$/i, /(^|\.)zoom\.us$/i, /(^|\.)salesforce\.com$/i, /(^|\.)force\.com$/i, /(^|\.)salesforce-setup\.com$/i];
