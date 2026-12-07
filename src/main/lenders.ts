@@ -16,7 +16,7 @@ import { buildFiles, daysWaiting, isStale, localDay, matchRep, nudgeDraft, type 
 import { salesforceRecordUrl } from "@shared/salesforceLinks";
 import type { LenderBoardFile, LendersState } from "@shared/types";
 import { getState } from "./store";
-import { isSalesforceSignedIn, readLenderBoard, salesforceInstanceUrl, salesforceUserId } from "./salesforce";
+import { isSalesforceSignedIn, readLenderBoard, salesforceInstanceUrl, salesforceStatusReady, salesforceUserId } from "./salesforce";
 
 const REFRESH_MS = 5 * 60_000;
 /** After Salesforce says the API limit is used up, wait this long before asking again. */
@@ -116,8 +116,10 @@ export function getLendersState(): LendersState {
   const n = staleDays();
   const { contacts } = getState();
   const instance = data.instanceUrl ?? salesforceInstanceUrl();
+  // Until the saved board is known to be this person's, report it as not loaded at all.
+  const shown = signedIn && on && ownerConfirmed;
   const files: LenderBoardFile[] =
-    signedIn && on && ownerConfirmed && data.availability === "ok"
+    shown && data.availability === "ok"
       ? buildFiles(data.opps, data.subs, data.offers).map((f) => {
           const { rep, candidates } = matchRep(f, contacts, data.reps);
           const draftOpenedOn = data.drafts[f.submissionId];
@@ -137,11 +139,11 @@ export function getLendersState(): LendersState {
     staleCount: files.filter((f) => f.stale).length,
     enabled: on,
     signedIn,
-    availability: data.availability,
-    reason: data.reason,
-    offersAvailable: data.offersAvailable,
+    availability: shown ? data.availability : "unknown",
+    reason: shown ? data.reason : undefined,
+    offersAvailable: shown ? data.offersAvailable : true,
     fetching,
-    lastFetchAt: data.lastFetchAt,
+    lastFetchAt: shown ? data.lastFetchAt : undefined,
     error: lastError,
     staleDays: n,
     dayMode: mode,
@@ -183,11 +185,8 @@ async function performRefresh(): Promise<LendersState> {
   emit();
   try {
     const r = await readLenderBoard(userId);
-    if (started !== generation) {
-      // Someone signed in or out while this was reading: don't keep it; read again for whoever is there now.
-      setTimeout(() => void refreshLenders(), 0);
-      return getLendersState();
-    }
+    // Someone signed in or out while this was reading: don't keep it (the wrapper reads again).
+    if (started !== generation) return getLendersState();
     if (r.kind === "ok") {
       Object.assign(data, { opps: r.opps, subs: r.subs, offers: r.offers, offersAvailable: r.offersAvailable, availability: "ok" as const, reason: undefined, lastFetchAt: new Date().toISOString() });
       // Forget follow-ups for files that are gone.
@@ -211,13 +210,19 @@ async function performRefresh(): Promise<LendersState> {
   return emit();
 }
 
-export const refreshLenders = singleFlight(performRefresh);
+/** One refresh at a time. A sign-in or sign-out at any point during one reads again for whoever is there now. */
+export const refreshLenders: () => Promise<LendersState> = singleFlight(async () => {
+  const started = generation;
+  const s = await performRefresh();
+  if (started !== generation) setTimeout(() => void refreshLenders(), 0);
+  return s;
+});
 
 /** The tab was opened: refresh if the list is more than a minute old. */
 export async function lendersOpened(): Promise<LendersState> {
   await load();
   const age = data.lastFetchAt ? Date.now() - Date.parse(data.lastFetchAt) : Infinity;
-  return age > STALE_LIST_MS ? refreshLenders() : getLendersState();
+  return !ownerConfirmed || age > STALE_LIST_MS ? refreshLenders() : getLendersState();
 }
 
 /**
@@ -232,6 +237,7 @@ export async function nudgeLender(submissionId: string, contactId: string | null
   if (f.kind !== "lender") return { ok: false, error: "The lender isn't the one holding this file." };
   const contact = contactId ? getState().contacts.find((c) => c.id === contactId) : undefined;
   if (contactId && !contact?.email?.trim()) return { ok: false, error: "That contact has no email address." };
+  const started = generation;
   let uri: string;
   try {
     uri = buildMailtoUri(contact?.email ?? "", nudgeDraft(f, contact));
@@ -243,15 +249,19 @@ export async function nudgeLender(submissionId: string, contactId: string | null
   } catch (err) {
     return { ok: false, error: `Couldn't open your mail app: ${err instanceof Error ? err.message : String(err)}` };
   }
-  data.drafts[submissionId] = today();
-  if (remember && contact && f.funderId) data.reps[f.funderId] = contact.id;
-  await save();
+  // Signed out (or someone else signed in) while the mail app opened: don't write into their board.
+  if (started === generation && ownerConfirmed) {
+    data.drafts[submissionId] = today();
+    if (remember && contact && f.funderId) data.reps[f.funderId] = contact.id;
+    await save();
+  }
   return { ok: true, state: emit() };
 }
 
 /** Choose (or clear) the rep for a lender without opening an email. */
 export async function setLenderRep(funderId: string, contactId: string | null): Promise<LendersState> {
   await load();
+  if (!ownerConfirmed) return getLendersState();
   if (contactId) data.reps[funderId] = contactId;
   else delete data.reps[funderId];
   await save();
@@ -271,7 +281,9 @@ function scheduleMidnight(): void {
 export async function initLenders(cb: (s: LendersState) => void): Promise<void> {
   onChange = cb;
   await load();
-  // The signed-in user comes from the saved sign-in, without a request: show the saved board at once if it's theirs.
+  // The signed-in user comes from the saved sign-in, without a request: show the saved board at once if
+  // it's theirs. Wait for the sign-in status first, which loads alongside.
+  await salesforceStatusReady().catch(() => undefined);
   if (isSalesforceSignedIn()) await confirmOwner().catch(() => undefined);
   emit();
   if (timer) clearInterval(timer);

@@ -97,7 +97,7 @@ export function WidgetPanel() {
   const guess = width >= (showLenders ? 530 : 380) ? 0 : width >= 320 ? 1 : 2;
   const [level, setLevel] = useState(guess);
   const tablistRef = useRef<HTMLDivElement>(null);
-  const fitKey = `${guess}|${clients.newCount}|${todoCount}|${lenderCount}|${contacts.length}|${showLenders}`;
+  const fitKey = `${guess}|${width}|${clients.newCount}|${todoCount}|${lenderCount}|${contacts.length}|${showLenders}`;
   useLayoutEffect(() => setLevel(guess), [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = tablistRef.current;
@@ -105,7 +105,8 @@ export function WidgetPanel() {
   }, [level, fitKey]);
   const narrow = level >= 1;
   const tiny = level >= 2;
-  // Turning the Lenders tab off while it's open goes back to Contacts (and doesn't jump back later).
+  // Turning the Lenders tab off while it's open shows Contacts at once (and doesn't jump back later).
+  const shownTab: WidgetTab = tab === "lenders" && !showLenders ? "contacts" : tab;
   useEffect(() => {
     if (!showLenders && tab === "lenders") setTab("contacts");
   }, [showLenders, tab]);
@@ -220,27 +221,28 @@ export function WidgetPanel() {
         {/* Header: the only drag region */}
         {/* z-40: the header's ⋯ menu drops over the search row (z-30) and lists; at z-10 they covered it and took its clicks. */}
         <header className={cn("relative z-40 flex items-center gap-2 px-3.5 pb-1.5 pt-3.5", dock.enabled ? "no-drag" : "drag")}>
-          <div ref={tablistRef} className={cn("flex min-w-0 flex-1 items-center overflow-hidden", narrow ? "gap-0.5" : "gap-1")} role="tablist">
+          {/* overflow-hidden lets the fit check measure; the padding (offset by negative margins) keeps focus rings and badge glows inside it. */}
+          <div ref={tablistRef} className={cn("-my-1 -ml-3 -mr-1 flex min-w-0 flex-1 items-center overflow-hidden py-1 pl-3 pr-1", narrow ? "gap-0.5" : "gap-1")} role="tablist">
             <span className="status-dot mr-1 h-2 w-2 shrink-0 rounded-full" aria-hidden />
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "contacts"}
+              aria-selected={shownTab === "contacts"}
               aria-label={tiny ? `Contacts, ${contacts.length}` : undefined}
               title={tiny ? "Contacts" : undefined}
               onClick={() => setTab("contacts")}
-              className={cn(tabBase, tab === "contacts" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, shownTab === "contacts" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
               {tiny ? <Users className="h-4 w-4" aria-hidden /> : "Contacts"} {narrow ? null : <span className="text-[11px] tabular-nums text-muted-foreground">{contacts.length}</span>}
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "clients"}
+              aria-selected={shownTab === "clients"}
               aria-label={clients.newCount ? `Clients, ${clients.newCount} new since you last looked` : "Clients"}
               title={narrow ? "Clients: people outside the company who emailed you" : undefined}
               onClick={() => setTab("clients")}
-              className={cn(tabBase, tab === "clients" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, shownTab === "clients" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
               {narrow ? <Inbox className="h-4 w-4" aria-hidden /> : "Clients"}
               <TabBadge count={clients.newCount} dot={tiny} className="due-badge text-white" />
@@ -248,11 +250,11 @@ export function WidgetPanel() {
             <button
               type="button"
               role="tab"
-              aria-selected={tab === "todos"}
+              aria-selected={shownTab === "todos"}
               aria-label={todoCount ? `To-do, ${todoCount} open Chatter mentions` : "To-do"}
               title="To-do: Chatter posts that @mention you"
               onClick={() => setTab("todos")}
-              className={cn(tabBase, tab === "todos" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+              className={cn(tabBase, shownTab === "todos" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
             >
               {narrow ? <AtSign className="h-4 w-4" aria-hidden /> : "To-do"}
               <TabBadge count={todoCount} dot={tiny} className="due-badge text-white" />
@@ -261,11 +263,11 @@ export function WidgetPanel() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={tab === "lenders"}
+                aria-selected={shownTab === "lenders"}
                 aria-label={lenderCount ? `Lenders, ${lenderCount} file${lenderCount === 1 ? "" : "s"} waiting too long` : "Lenders"}
                 title="Lenders: your files out with lenders"
                 onClick={() => setTab("lenders")}
-                className={cn(tabBase, tab === "lenders" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
+                className={cn(tabBase, shownTab === "lenders" ? "text-foreground/95" : "text-muted-foreground hover:text-foreground")}
               >
                 {narrow ? <Landmark className="h-4 w-4" aria-hidden /> : "Lenders"}
                 <TabBadge count={lenderCount} dot={tiny} className="stale-badge" />
@@ -311,11 +313,11 @@ export function WidgetPanel() {
           </HeaderButton>
         </header>
 
-        {tab === "lenders" ? (
+        {shownTab === "lenders" ? (
           <LendersList compact={compact} />
-        ) : tab === "todos" ? (
+        ) : shownTab === "todos" ? (
           <TodoList compact={compact} />
-        ) : tab === "clients" ? (
+        ) : shownTab === "clients" ? (
           <ClientsList photosBaseUrl={photosBaseUrl} compact={compact} filter={clientFilter} onFilterChange={setClientFilter} />
         ) : (
         <>

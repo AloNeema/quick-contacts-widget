@@ -32,12 +32,25 @@ export function LendersList({ compact }: { compact: boolean }) {
   const inFlight = useRef(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  /** The picker as it is now (not as it was when a click started). */
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
+  /** After a picker closes: give focus back to its button (or the row's Nudge button if that one is gone). */
+  const restoreFocus = useRef<string | null>(null);
   useEffect(() => {
     if (picking) pickerRef.current?.querySelector<HTMLButtonElement>("button[data-option]")?.focus();
   }, [picking]);
+  useEffect(() => {
+    const row = restoreFocus.current;
+    if (picking || busy !== null || !row) return;
+    restoreFocus.current = null;
+    const target = triggerRef.current?.isConnected ? triggerRef.current : listRef.current?.querySelector<HTMLButtonElement>(`[data-nudge="${row}"]`);
+    target?.focus();
+  }, [picking, busy]);
   const closePicker = () => {
+    restoreFocus.current = pickingRef.current?.id ?? null;
     setPicking(null);
-    requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
   // Opening the tab refreshes a list that's more than a minute old.
@@ -64,7 +77,7 @@ export function LendersList({ compact }: { compact: boolean }) {
       const r = await window.contacts.nudgeLender(f.submissionId, contactId, keep);
       if (!r.ok) return showToast(r.error, "error");
       useContactsStore.setState({ lenders: r.state });
-      if (picking) closePicker();
+      if (pickingRef.current?.id === f.submissionId) closePicker();
       showToast("Follow-up email opened in your mail app. Review it and send.");
     } finally {
       inFlight.current = false;
@@ -75,9 +88,17 @@ export function LendersList({ compact }: { compact: boolean }) {
     if (!f.funderId || inFlight.current) return;
     inFlight.current = true;
     try {
-      useContactsStore.setState({ lenders: await window.contacts.setLenderRep(f.funderId, contactId) });
+      const lenders = await window.contacts.setLenderRep(f.funderId, contactId);
+      useContactsStore.setState({ lenders });
       closePicker();
-      showToast(contactId ? `${name} is now your rep for ${f.lender}.` : `Using the rep linked to ${f.lender} in Salesforce.`);
+      const now = lenders.files.find((x) => x.submissionId === f.submissionId)?.rep;
+      showToast(
+        contactId
+          ? `${name} is now your rep for ${f.lender}.`
+          : now
+            ? `Using ${now.name}, linked to ${f.lender} in Salesforce.`
+            : `Forgot your rep for ${f.lender}. You'll choose who to email next time.`,
+      );
     } finally {
       inFlight.current = false;
     }
@@ -154,7 +175,7 @@ export function LendersList({ compact }: { compact: boolean }) {
               : "Loading your lender files…"}
         </p>
       ) : (
-        <ul className="no-drag min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3" aria-label="Lender files">
+        <ul ref={listRef} className="no-drag min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3" aria-label="Lender files">
           {visible.map((f) => (
             <li
               key={f.submissionId}
@@ -183,11 +204,13 @@ export function LendersList({ compact }: { compact: boolean }) {
                 {f.kind === "lender" ? (
                   <button
                     type="button"
-                    className={cn("fu-btn", f.stale && "fu-btn-primary")}
-                    disabled={busy !== null}
+                    data-nudge={f.submissionId}
+                    className={cn("fu-btn aria-disabled:opacity-50", f.stale && "fu-btn-primary")}
+                    aria-disabled={busy !== null || undefined}
                     aria-expanded={!f.rep ? picking?.id === f.submissionId : undefined}
                     aria-label={f.rep ? `Email ${f.rep.name} about ${f.merchant}` : `Choose who to email at ${f.lender} about ${f.merchant}`}
                     onClick={(e) => {
+                      if (busy !== null) return; // stays focusable while an email opens, but does nothing
                       if (f.rep) return void nudge(f, f.rep.contactId, false);
                       triggerRef.current = e.currentTarget;
                       setPicking((p) => (p?.id === f.submissionId ? null : { id: f.submissionId, mode: "email" }));
@@ -240,8 +263,8 @@ export function LendersList({ compact }: { compact: boolean }) {
                       key={c.contactId}
                       type="button"
                       data-option
-                      disabled={busy !== null}
-                      className="menu-item text-left"
+                      aria-disabled={busy !== null || undefined}
+                      className="menu-item text-left aria-disabled:opacity-50"
                       onClick={() => (picking.mode === "rep" ? void setRep(f, c.contactId, c.name) : void nudge(f, c.contactId, remember))}
                     >
                       <span className="min-w-0 flex-1 truncate">
@@ -260,7 +283,7 @@ export function LendersList({ compact }: { compact: boolean }) {
                   ) : null}
                   {picking.mode === "email" ? (
                     <>
-                      <button type="button" data-option disabled={busy !== null} className="menu-item text-left text-muted-foreground" onClick={() => void nudge(f, null, false)}>
+                      <button type="button" data-option aria-disabled={busy !== null || undefined} className="menu-item text-left text-muted-foreground aria-disabled:opacity-50" onClick={() => void nudge(f, null, false)}>
                         Open the email with no recipient
                       </button>
                       {f.funderId ? (

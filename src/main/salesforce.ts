@@ -58,9 +58,15 @@ function set(patch: Partial<SalesforceStatus>): SalesforceStatus {
   return status;
 }
 
+let statusReady: Promise<unknown> = Promise.resolve();
 export function initSalesforce(onChange: (s: SalesforceStatus) => void): void {
   notify = onChange;
-  void sfRefreshStatus();
+  statusReady = sfRefreshStatus();
+}
+
+/** Resolves once the saved sign-in has been read at startup. */
+export function salesforceStatusReady(): Promise<unknown> {
+  return statusReady;
 }
 
 export async function sfRefreshStatus(): Promise<SalesforceStatus> {
@@ -564,7 +570,8 @@ export async function readLenderBoard(userId: string): Promise<LenderBoardRead> 
         // Offers you can't see (a hidden field) only cost the amounts: the files are still listed.
         if (!GONE.test(err instanceof Error ? err.message : String(err))) throw err;
         console.warn("lender offers unavailable for the board", err);
-        orgShapePromise = null;
+        // Only a missing object needs the org checked again; a hidden field stays hidden.
+        if (/INVALID_TYPE|is not supported/i.test(err instanceof Error ? err.message : String(err)) || (err as { errorCode?: string })?.errorCode === "INVALID_TYPE") orgShapePromise = null;
         offers.length = 0;
         offersAvailable = false;
       }

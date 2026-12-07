@@ -17,6 +17,7 @@ let userId = ME;
 let signedIn = true;
 let reads: Array<LenderBoardRead | (() => Promise<LenderBoardRead>)> = [];
 let readCalls = 0;
+let statusReady: Promise<unknown> = Promise.resolve();
 const opened: string[] = [];
 
 vi.mock("electron", () => ({
@@ -27,6 +28,7 @@ vi.mock("electron", () => ({
 vi.mock("./store", () => ({ getState: () => state }));
 vi.mock("./salesforce", () => ({
   isSalesforceSignedIn: () => signedIn,
+  salesforceStatusReady: () => statusReady,
   salesforceInstanceUrl: () => "https://qcf.my.salesforce.com",
   salesforceUserId: async () => userId,
   readLenderBoard: vi.fn(async () => {
@@ -61,6 +63,7 @@ describe("Lenders tab", () => {
     signedIn = true;
     reads = [];
     readCalls = 0;
+    statusReady = Promise.resolve();
     opened.length = 0;
     vi.resetModules();
     dir = mkdtempSync(path.join(os.tmpdir(), "qcf-lenders-"));
@@ -164,6 +167,60 @@ describe("Lenders tab", () => {
     expect(states.every((st) => st.files.length === 0 && st.staleCount === 0)).toBe(true);
     finish({ kind: "ok", opps: [], subs: [], offers: [], offersAvailable: true });
     await vi.waitFor(() => expect(mod.getLendersState().fetching).toBe(false));
+  });
+
+  it("a hidden board reports nothing of the last person's, and opening the tab reads at once", async () => {
+    await mod.refreshLenders();
+    userId = "0055g00000OtHeRAAV";
+    reads = [() => new Promise(() => undefined)]; // B's read never finishes in this test
+    mod.salesforceChangedForLenders();
+    const s = mod.getLendersState();
+    expect(s).toMatchObject({ files: [], availability: "unknown", lastFetchAt: undefined, reason: undefined });
+  });
+
+  it("reads again when someone signs in while the last read is still saving", async () => {
+    await mod.refreshLenders();
+    const calls = readCalls;
+    // Start a refresh and switch users right after its read, while it saves.
+    const run = mod.refreshLenders();
+    await vi.waitFor(() => expect(readCalls).toBe(calls + 1));
+    userId = "0055g00000OtHeRAAV";
+    mod.salesforceChangedForLenders();
+    await run;
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(readCalls).toBe(calls + 2));
+  });
+
+  it("a follow-up that opens after you signed out isn't written into the next board", async () => {
+    vi.setSystemTime(new Date(2026, 11, 4, 10));
+    await mod.refreshLenders();
+    const { shell } = await import("electron");
+    let release!: () => void;
+    vi.mocked(shell.openExternal).mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    const pending = mod.nudgeLender(S1, "c-ann", true);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    signedIn = false;
+    mod.salesforceChangedForLenders();
+    release();
+    await pending;
+    await vi.waitFor(() => expect(readFileSync(path.join(dir, "lenders.json"), "utf8")).not.toMatch(/drafts":\{"a0S|c-ann/));
+  });
+
+  it("waits for the saved sign-in before deciding whose board it is at startup", async () => {
+    await mod.refreshLenders(); // saves A's board
+    // Restart: the sign-in status is still loading when the tab starts.
+    vi.resetModules();
+    signedIn = false;
+    let ready!: () => void;
+    statusReady = new Promise<void>((r) => (ready = () => ((signedIn = true), r())));
+    mod = await import("./lenders");
+    let done = false;
+    const started = mod.initLenders(() => undefined).then(() => (done = true));
+    // Let startup read its file and get as far as it can before the sign-in status arrives.
+    for (let i = 0; i < 200 && !done; i++) await new Promise((r) => setImmediate(r));
+    ready();
+    await started;
+    expect(mod.getLendersState().files).toHaveLength(3); // shown at once, no 25-second wait
   });
 
   it("throws away a read that was running when someone else signed in", async () => {
