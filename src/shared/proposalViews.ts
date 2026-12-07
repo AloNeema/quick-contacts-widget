@@ -134,6 +134,24 @@ export const RENOTIFY_AFTER_MS = 60 * 60_000; // one pop-up per deal per hour
 export const KEEP_ALERT_MS = 24 * 3_600_000;
 
 /**
+ * The pop-up rule every alert follows (proposal views, email opens): the event at `at` is recent, the
+ * same alert hasn't popped up within the hour, and pop-ups are allowed right now.
+ */
+export function shouldPop(at: string, notifiedAt: string | undefined, now: number, canPop = true): boolean {
+  const recent = now - Date.parse(at) <= POP_WITHIN_MS;
+  const quietFor = notifiedAt ? now - Date.parse(notifiedAt) : Infinity;
+  return canPop && recent && quietFor >= RENOTIFY_AFTER_MS;
+}
+
+/** What every alert list keeps per item: dismissing and pruning only look at these. */
+interface AlertTimes {
+  id: string;
+  lastViewedAt: string;
+  notifiedAt?: string;
+  dismissedAt?: string;
+}
+
+/**
  * Fold one view into the alert list. Returns whether it should pop up now. `canPop` is false while
  * pop-ups are off (do not disturb, after hours): the view is listed and the hourly pop-up isn't used up.
  */
@@ -149,9 +167,7 @@ export function recordView(
     if (view.createdAt <= existing.dismissedAt) return { alerts, pop: false };
     existing = { ...existing, dismissedAt: undefined, views: 0, firstViewedAt: view.createdAt, lastViewedAt: view.createdAt };
   }
-  const recent = now - Date.parse(view.createdAt) <= POP_WITHIN_MS;
-  const quietFor = existing?.notifiedAt ? now - Date.parse(existing.notifiedAt) : Infinity;
-  const pop = canPop && alertsFor(view) && recent && quietFor >= RENOTIFY_AFTER_MS;
+  const pop = alertsFor(view) && shouldPop(view.createdAt, existing?.notifiedAt, now, canPop);
   const base: ProposalAlertRecord = existing ?? {
     id: view.opportunityId,
     opportunityName: view.opportunityName,
@@ -178,13 +194,13 @@ export function recordView(
 }
 
 /** Close alerts with X (all of them when ids is empty). */
-export function dismissAlerts(alerts: ProposalAlertRecord[], ids: string[], now: number): ProposalAlertRecord[] {
+export function dismissAlerts<T extends AlertTimes>(alerts: T[], ids: string[], now: number): T[] {
   const at = new Date(now).toISOString();
   return alerts.map((a) => (!a.dismissedAt && (!ids.length || ids.includes(a.id)) ? { ...a, dismissedAt: at < a.lastViewedAt ? a.lastViewedAt : at } : a));
 }
 
 /** Drop alerts nobody has looked at in a day. */
-export function pruneAlerts(alerts: ProposalAlertRecord[], now: number): ProposalAlertRecord[] {
+export function pruneAlerts<T extends AlertTimes>(alerts: T[], now: number): T[] {
   return alerts.filter((a) => now - Date.parse(a.lastViewedAt) <= KEEP_ALERT_MS && now - Date.parse(a.notifiedAt ?? a.lastViewedAt) <= KEEP_ALERT_MS * 2);
 }
 
@@ -196,6 +212,12 @@ export function inWorkHours(d: Date): boolean {
   const day = d.getDay();
   const h = d.getHours();
   return day >= 1 && day <= 5 && h >= 8 && h < 18;
+}
+
+/** Do not disturb and "only during work hours" (Settings › Salesforce, also the tray): shared by every pop-up. */
+export function popupsAllowed(prefs: { proposalMuted?: boolean; proposalWorkHoursOnly?: boolean }, now: Date): boolean {
+  if (prefs.proposalMuted) return false;
+  return !prefs.proposalWorkHoursOnly || inWorkHours(now);
 }
 
 /** Who opened it, as the post names them: the client's first name, else the business. Never a guess from your contacts. */

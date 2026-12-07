@@ -6,16 +6,16 @@
  *
  * Uses the existing Salesforce sign-in and only reads. Nothing is sent anywhere else.
  */
-import { app, Notification, powerMonitor } from "electron";
+import { app, Notification } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { singleFlight } from "@shared/autoSync";
 import {
   alertWho,
   dismissAlerts,
-  inWorkHours,
   matchContact,
   parseProposalView,
+  popupsAllowed,
   pruneAlerts,
   recordView,
   soqlDateTime,
@@ -25,6 +25,7 @@ import {
 import { salesforceRecordUrl } from "@shared/salesforceLinks";
 import type { ProposalAlertsState } from "@shared/types";
 import { getState } from "./store";
+import { showAlertNotification, watchAway } from "./alertKit";
 import { isSalesforceSignedIn, salesforceInstanceUrl, salesforceUserId, soql } from "./salesforce";
 
 const POLL_MS = 60_000;
@@ -90,8 +91,6 @@ let mode: "opportunityFeed" | "feedItem" | undefined;
 let dealList: { at: number; userId: string; deals: { Id: string; Name?: string; AccountId?: string }[] } | null = null;
 let onChange: ((s: ProposalAlertsState) => void) | null = null;
 let onReveal: ((id: string) => void) | null = null;
-/** Keep shown notifications referenced so their click handlers survive garbage collection. */
-const shown = new Set<Notification>();
 
 const file = () => path.join(app.getPath("userData"), "proposal-alerts.json");
 const enabled = () => getState().settings.salesforce.proposalAlerts !== false;
@@ -251,30 +250,16 @@ async function readPosts(userId: string, start: string): Promise<{ rows: FeedRow
   return { rows: stoppedAt ? rows.filter((row) => before(keyOf(row), stoppedAt!) <= 0) : rows, stoppedAt };
 }
 
-function popupsAllowed(now: Date): boolean {
-  const sf = getState().settings.salesforce;
-  if (sf.proposalMuted) return false;
-  return !sf.proposalWorkHoursOnly || inWorkHours(now);
-}
-
 function notifyViews(records: ProposalAlertRecord[]): void {
   if (!records.length || !Notification.isSupported()) return;
   const who = alertWho;
   const [first] = records;
-  const n =
-    records.length === 1
-      ? new Notification({ title: `${who(first)} just opened ${viewLabel(first.viewType)}`, body: [first.business || first.opportunityName, "Click to call or open the deal."].filter(Boolean).join("\n") })
-      : new Notification({ title: `${records.length} clients just opened their offers`, body: `${records.map((a) => who(a)).join(", ")}\nClick to see them.` });
-  shown.add(n);
-  const forget = () => shown.delete(n);
-  n.on("click", () => {
-    forget();
-    onReveal?.(first.id);
+  showAlertNotification({
+    ...(records.length === 1
+      ? { title: `${who(first)} just opened ${viewLabel(first.viewType)}`, body: [first.business || first.opportunityName, "Click to call or open the deal."].filter(Boolean).join("\n") }
+      : { title: `${records.length} clients just opened their offers`, body: `${records.map((a) => who(a)).join(", ")}\nClick to see them.` }),
+    onClick: () => onReveal?.(first.id),
   });
-  n.on("close", forget);
-  n.on("failed", forget);
-  n.show();
-  setTimeout(forget, 10 * 60_000);
 }
 
 async function performCheck(): Promise<ProposalAlertsState> {
@@ -300,7 +285,7 @@ async function performCheck(): Promise<ProposalAlertsState> {
         : `CreatedDate > ${soqlDateTime(data.cursor ? Date.parse(data.cursor) - OVERLAP_MS : now - FIRST_LOOKBACK_MS)}`;
     const { rows, stoppedAt } = await readPosts(userId, start);
     // Pop-ups that can't be shown now (do not disturb, after hours) don't use up the deal's hourly pop-up.
-    const canPop = popupsAllowed(new Date(now)) && Notification.isSupported();
+    const canPop = popupsAllowed(getState().settings.salesforce, new Date(now)) && Notification.isSupported();
     const popped: ProposalAlertRecord[] = [];
     for (const row of rows) {
       const createdAt = new Date(row.CreatedDate).toISOString();
@@ -358,17 +343,15 @@ export async function initProposalAlerts(opts: { onChange: (s: ProposalAlertsSta
   timer = setInterval(() => void checkProposalViews(), POLL_MS);
   setTimeout(() => void checkProposalViews(), 15_000);
   // No checks while the computer sleeps or is locked; catch up (quietly, for old views) when you're back.
-  const pause = () => {
-    asleep = true;
-  };
-  const wake = () => {
-    asleep = false;
-    setTimeout(() => void checkProposalViews(), 5_000);
-  };
-  powerMonitor.on("suspend", pause);
-  powerMonitor.on("lock-screen", pause);
-  powerMonitor.on("resume", wake);
-  powerMonitor.on("unlock-screen", wake);
+  watchAway(
+    () => {
+      asleep = true;
+    },
+    () => {
+      asleep = false;
+      setTimeout(() => void checkProposalViews(), 5_000);
+    },
+  );
 }
 
 /** Salesforce sign-in changed: find the user again and check now (or show the signed-out state). */
