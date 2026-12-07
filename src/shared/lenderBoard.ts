@@ -169,16 +169,22 @@ export interface LenderFile {
   approvedNoTerms?: boolean;
 }
 
-/** Approvals expire after 30 days, and a file nobody has touched in that long is dead: older files aren't listed. */
+/** Approvals expire after 30 days: older approvals aren't listed. */
 export const RECENT_DAYS = 30;
+/**
+ * Files still with the lender (or waiting on you) stay longer: one a lender has sat on for 30+ days is
+ * exactly the one to chase. Past 90 days with no change it's dead, and years-old leftovers stay off the board.
+ */
+export const OPEN_DAYS = 90;
 
 const KIND_ORDER: Record<FileKind, number> = { approved: 0, broker: 1, lender: 2 };
 
 /**
- * Recent files on your open deals: approved first, then the ones waiting on you, then the ones with
- * the lender, newest first within each. A file is recent when its last date (submitted or last status
- * change, e.g. the approval) is within RECENT_DAYS of `today`. Files with no date at all are left out,
- * as are finished files and finished deals.
+ * Recent files on your open deals: approved first (newest first), then the ones waiting on you (newest
+ * first), then the ones with the lender, longest wait first so the ones to chase are on top. A file's
+ * date is its last one (submitted or last status change, e.g. the approval): approvals are listed for
+ * RECENT_DAYS, other open files for OPEN_DAYS. Files with no date at all are left out, as are finished
+ * files and finished deals.
  */
 export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], offers: DealOffer[], today: string = localDay(new Date().toISOString())!): LenderFile[] {
   const byOpp = new Map(opps.map((o) => [o.id, o]));
@@ -189,7 +195,7 @@ export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], of
     const kind = classify(s);
     if (!kind) continue;
     const since = waitSince(s, s.createdAt);
-    if (!since || daysWaiting(since.day, today, "calendar") > RECENT_DAYS) continue;
+    if (!since || daysWaiting(since.day, today, "calendar") > (kind === "approved" ? RECENT_DAYS : OPEN_DAYS)) continue;
     const best = kind === "approved" ? bestOffer(usableOffers(offers, [s])) : undefined;
     files.push({
       submissionId: s.id,
@@ -208,7 +214,8 @@ export function buildFiles(opps: BoardOpportunity[], subs: BoardSubmission[], of
       approvedNoTerms: kind === "approved" && !best,
     });
   }
-  return files.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (b.since ?? "").localeCompare(a.since ?? "") || a.merchant.localeCompare(b.merchant) || a.lender.localeCompare(b.lender));
+  const byDate = (a: LenderFile, b: LenderFile) => (a.kind === "lender" ? (a.since ?? "").localeCompare(b.since ?? "") : (b.since ?? "").localeCompare(a.since ?? ""));
+  return files.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || byDate(a, b) || a.merchant.localeCompare(b.merchant) || a.lender.localeCompare(b.lender));
 }
 
 /** Waiting on the lender for more than `afterDays` days (and the merchant hasn't already picked another offer). */

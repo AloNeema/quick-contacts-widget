@@ -79,7 +79,7 @@ describe("lender board: files", () => {
       { id: "o3", submissionId: "s1", funderId: "001s1", amount: 99000, approvedOn: "2026-12-02" }, // on a UW file: no amount shown
     ];
     const files = buildFiles(opps, subs, offers, "2026-12-07");
-    expect(files.map((f) => f.submissionId)).toEqual(["s7", "s2", "s1", "s4"]);
+    expect(files.map((f) => f.submissionId)).toEqual(["s7", "s2", "s4", "s1"]); // approvals newest first; with the lender, longest wait first
     expect(files.find((f) => f.submissionId === "s2")).toMatchObject({ kind: "approved", offer: { amount: 50000 }, merchant: "BrightPath LLC", since: "2026-12-02", sinceFrom: "status" });
     expect(files.find((f) => f.submissionId === "s1")).toMatchObject({ kind: "lender", offer: undefined });
     expect(files.find((f) => f.submissionId === "s7")).toMatchObject({ approvedNoTerms: true });
@@ -91,16 +91,19 @@ describe("lender board: only recent files", () => {
   const opps = [{ id: "006A", name: "BrightPath", stage: "Submitted" }];
   const sub = (id: string, status: string, extra: Partial<BoardSubmission> = {}): BoardSubmission => ({ id, opportunityId: "006A", status, funder: `Lender ${id}`, ...extra });
 
-  it("drops files and approvals more than 30 days old, and files with no date", () => {
+  it("keeps approvals 30 days and open files 90 days; drops older files and files with no date", () => {
     const subs = [
       sub("fresh", "UW", { submitted: noon(2026, 12, 1) }),
-      sub("edge", "UW", { submitted: noon(2026, 11, 7) }), // exactly 30 days
+      sub("edge", "UW", { submitted: noon(2026, 11, 7) }), // 30 days
+      sub("chase", "UW", { submitted: noon(2026, 10, 1) }), // 67 days with the lender: the one to chase
+      sub("items", "Items Missing", { statusDate: "2026-09-08" }), // exactly 90 days
+      sub("dead", "UW", { submitted: noon(2026, 9, 7) }), // 91 days
       sub("old", "UW", { submitted: noon(2020, 1, 10) }), // the 2,000-day files
       sub("expired", "Approved", { submitted: noon(2026, 10, 1), statusDate: "2026-11-06" }), // approved 31 days ago
       sub("approved", "Approved", { submitted: noon(2026, 10, 1), statusDate: "2026-11-20" }), // old submission, recent approval
       sub("undated", "UW"),
     ];
-    expect(buildFiles(opps, subs, [], "2026-12-07").map((f) => f.submissionId)).toEqual(["approved", "fresh", "edge"]);
+    expect(buildFiles(opps, subs, [], "2026-12-07").map((f) => f.submissionId)).toEqual(["approved", "items", "chase", "edge", "fresh"]);
   });
 
   it("puts the most recent approval at the top", () => {

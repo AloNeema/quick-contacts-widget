@@ -177,7 +177,7 @@ export interface ContactsApi {
   replyToTodo(id: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>;
   onTodosChanged(cb: (state: TodosState) => void): () => void;
   onShowTab(cb: (tab: WidgetTab) => void): () => void;
-  /** Lenders tab: your files with lenders from the last 30 days, most recent approvals first. */
+  /** Lenders tab: approvals from the last 30 days (newest first), then open files from the last 90 days. */
   getLenders(): Promise<LendersState>;
   /** The tab was opened: refreshes when the list is more than a minute old. */
   lendersOpened(): Promise<LendersState>;

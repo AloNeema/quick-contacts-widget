@@ -18,7 +18,7 @@ const FILTERS: [Filter, string][] = [
 const SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 const dayLabel = (day: string) => SHORT.format(new Date(`${day}T12:00:00`));
 
-/** Lenders tab: your files with lenders from the last 30 days, most recent approvals first. */
+/** Lenders tab: approvals from the last 30 days (newest first), then open files from the last 90 days. */
 export function LendersList({ compact }: { compact: boolean }) {
   const state = useContactsStore((s) => s.lenders);
   const contacts = useContactsStore((s) => s.contacts);
@@ -149,7 +149,7 @@ export function LendersList({ compact }: { compact: boolean }) {
           {state.fetching
             ? "Checking Salesforce…"
             : state.lastFetchAt
-              ? `Your open deals · checked ${relativeTime(state.lastFetchAt)}${state.staleCount ? ` · ${state.staleCount} waiting over ${state.staleDays} ${state.dayMode === "business" ? "business " : ""}days` : ""}`
+              ? `Last 90 days (approvals 30) · checked ${relativeTime(state.lastFetchAt)}${state.staleCount ? ` · ${state.staleCount} waiting over ${state.staleDays} ${state.dayMode === "business" ? "business " : ""}days` : ""}`
               : state.error
                 ? "Couldn't check Salesforce"
                 : "Not checked yet"}
