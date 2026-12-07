@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_EMAIL_TRACKING } from "@shared/defaults";
 import type { SentMessage } from "@shared/emailTracking";
 import type { EmailTrackingState, Settings } from "@shared/types";
@@ -319,6 +319,34 @@ describe("checking for opens", () => {
     expect(mod.getEmailTrackingState().connection).toBe("connected");
   });
 
+  it("keeps polling after you reconnect while a check is still waiting on the service", async () => {
+    await connectAndCatchUp();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const real = fetchMock.getMockImplementation()!;
+    let holding = true;
+    fetchMock.mockImplementation(async (input: string, init: RequestInit = {}) => {
+      if (holding && input.includes("/feed")) {
+        holding = false;
+        calls.push({ url: input, method: init.method ?? "GET", at: Date.now() });
+        await held;
+        return json({ events: [], cursor: lastSeq });
+      }
+      return real(input, init);
+    });
+    onTestFinished(() => void fetchMock.mockImplementation(real));
+    const inFlight = mod.checkEmailOpens(); // waits on /feed
+    await until(() => !holding);
+    expect((await mod.connectEmailTracking(KEY)).ok).toBe(true); // reconnect meanwhile
+    await vi.advanceTimersByTimeAsync(1_500); // the reconnect's quick check finds the old one still running
+    const before = feedCalls().length;
+    release();
+    await inFlight;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(feedCalls().length).toBeGreaterThan(before); // still polling for the new key
+    await mod.disconnectEmailTracking();
+  });
+
   it("pauses while the computer sleeps or is locked", async () => {
     await connectAndCatchUp();
     power["lock-screen"]();
@@ -392,7 +420,7 @@ describe("Sent Items reconcile", () => {
     body: { contentType: "html", content: `<p>Hello</p>${tokens.map((t) => `<img src="${BASE.replace("mail-track-api", "mail-track")}/o/${t}.png">`).join("")}` },
   });
 
-  it("reports tracked Sent Items once, in batches of at most 50, only with Microsoft 365 signed in", async () => {
+  it("reports tracked Sent Items once, in requests of at most 50 items and under 16 KB, only with Microsoft 365 signed in", async () => {
     await connectAndCatchUp();
     sentItems = [...Array.from({ length: 49 }, (_, i) => sent(i, [token(i)])), sent(49, [token(49), token(50)]), sent(50, [])];
     await mod.reconcileSentItems();
@@ -400,15 +428,15 @@ describe("Sent Items reconcile", () => {
 
     m365SignedIn = true;
     await mod.reconcileSentItems();
-    expect(reconciled.map((b) => b.length)).toEqual([49, 2]);
-    expect(reconciled[1]).toEqual([
-      expect.objectContaining({ token: token(49), subject: "Offer 49", recipients: [{ address: "dana@brightpath.com", name: "Dana Whitfield", kind: "to" }, { address: "me@qcf.com", kind: "bcc" }], internetMessageId: "<49@qcf.com>", conversationId: "conv-49", sentAt: "2026-12-07T16:00:00Z" }),
-      expect.objectContaining({ token: token(50) }),
-    ]);
+    expect(reconciled.flat()).toHaveLength(50); // one item per message: its own (last) image only
+    expect(reconciled.every((b) => b.length <= 50 && new TextEncoder().encode(JSON.stringify({ items: b })).length < 16 * 1024)).toBe(true);
+    const last = reconciled.flat().find((i) => (i as { subject?: string }).subject === "Offer 49");
+    expect(last).toEqual(expect.objectContaining({ token: token(50), recipients: [{ address: "dana@brightpath.com", name: "Dana Whitfield", kind: "to" }, { address: "me@qcf.com", kind: "bcc" }], internetMessageId: "<49@qcf.com>", conversationId: "conv-49", sentAt: "2026-12-07T16:00:00Z" }));
+    const batches = reconciled.length;
     expect(calls.filter((c) => c.url.endsWith("/reconcile")).every((c) => c.method === "POST" && c.auth === `Bearer ${KEY}`)).toBe(true);
 
     await mod.reconcileSentItems();
-    expect(reconciled).toHaveLength(2); // nothing sent twice
+    expect(reconciled).toHaveLength(batches); // nothing sent twice
 
     // A failure is quiet and retried next time; a refused batch isn't sent again.
     sentItems = [sent(60, [token(60)]), sent(61, [token(61)])];
@@ -419,7 +447,7 @@ describe("Sent Items reconcile", () => {
     failNext = [400];
     await mod.reconcileSentItems();
     await mod.reconcileSentItems();
-    expect(reconciled).toHaveLength(2);
-    expect(calls.filter((c) => c.url.endsWith("/reconcile"))).toHaveLength(4);
+    expect(reconciled).toHaveLength(batches);
+    expect(calls.filter((c) => c.url.endsWith("/reconcile"))).toHaveLength(batches + 2);
   });
 });

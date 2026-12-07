@@ -208,6 +208,30 @@ describe("Sent Items reconcile", () => {
     expect(packBatches([])).toEqual([]);
     expect(rememberIds(["a", "b"], ["b", "c", "c"], 2)).toEqual(["b", "c"]);
   });
+
+  it("reports only a message's own (last) image, oldest message first, so a reply never claims the email it quotes", () => {
+    const original = sent("orig", html(TOKEN), { sentDateTime: "2026-12-06T10:00:00Z" });
+    const reply = sent("reply", html(TOKEN, TOKEN2), { subject: "RE: Offer", sentDateTime: "2026-12-07T10:00:00Z" });
+    const quotingOnly = sent("fwd", html(TOKEN), { subject: "FW: Offer", sentDateTime: "2026-12-07T11:00:00Z" });
+    const groups = reconcileGroups([quotingOnly, reply, original], new Set());
+    expect(groups.map((g) => [g.messageId, g.items.map((i) => i.token)])).toEqual([
+      ["orig", [TOKEN]],
+      ["reply", [TOKEN2]],
+      ["fwd", [TOKEN]], // untracked forward: the service ignores it, the original was already reported
+    ]);
+  });
+
+  it("keeps each request under the service's 16 KB limit", () => {
+    const big = (id: string) => ({ messageId: id, items: [{ token: id, subject: "x".repeat(300), recipients: Array.from({ length: 50 }, (_, i) => ({ address: `person${i}@client-company.example`, name: `Person Number ${i}`, kind: "to" as const })) }] });
+    const batches = packBatches(Array.from({ length: 12 }, (_, i) => big(`m${i}`)));
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) expect(new TextEncoder().encode(JSON.stringify({ items: b.items })).length).toBeLessThan(16 * 1024);
+    expect(batches.flatMap((b) => b.messageIds)).toHaveLength(12);
+    // One message too big on its own still goes, with the fields that identify it.
+    const [only] = packBatches([big("huge")], 50, 1_000);
+    expect(only.items).toEqual([{ token: "huge" }]);
+    expect(only.messageIds).toEqual(["huge"]);
+  });
 });
 
 it("keeps alert records generic enough for the shared dismiss helper", () => {

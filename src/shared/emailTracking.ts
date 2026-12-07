@@ -201,6 +201,8 @@ export function foldFeed(records: EmailOpenRecord[], events: TrackEvent[], now: 
 /** The tracking image the add-in appends: its token is "1" and 44 base64url characters. */
 export const TRACKING_PIXEL_RE = /\/mail-track\/o\/(1[A-Za-z0-9_-]{44})\.png/;
 export const RECONCILE_BATCH = 50;
+/** The service refuses request bodies over 16 KB; stay well under it. */
+export const RECONCILE_MAX_BYTES = 14_000;
 
 /** Every distinct tracking token in an email body, in order. */
 export function extractTrackingTokens(html: string | null | undefined): string[] {
@@ -244,11 +246,17 @@ function parties(list: GraphParty[] | null | undefined, kind: TrackRecipient["ki
   });
 }
 
-/** What to tell the tracking service about each tracked message not sent before: one item per token. */
+/**
+ * What to tell the tracking service about each tracked message not sent before. Outlook appends a
+ * message's own image at the very end, after any quoted earlier email, so only the last token in the
+ * body is this message's; earlier ones are quoted and belong to older emails. Oldest message first, so
+ * an original is always reported before a reply that quotes it (the service keeps the first report).
+ */
 export function reconcileGroups(messages: SentMessage[], done: ReadonlySet<string>): { messageId: string; items: ReconcileItem[] }[] {
-  return messages.flatMap((m) => {
+  const oldestFirst = [...messages].sort((a, b) => (a.sentDateTime ?? "").localeCompare(b.sentDateTime ?? ""));
+  return oldestFirst.flatMap((m) => {
     if (!m.id || done.has(m.id)) return [];
-    const tokens = extractTrackingTokens(m.body?.content);
+    const tokens = extractTrackingTokens(m.body?.content).slice(-1);
     if (!tokens.length) return [];
     const recipients = [...parties(m.toRecipients, "to"), ...parties(m.ccRecipients, "cc"), ...parties(m.bccRecipients, "bcc")];
     const meta: Omit<ReconcileItem, "token"> = {
@@ -267,13 +275,20 @@ export function reconcileGroups(messages: SentMessage[], done: ReadonlySet<strin
  * Pack messages into requests of at most `max` items, keeping each message's items together. A message
  * counts as sent (messageIds) only with the request that carries its last item.
  */
-export function packBatches(groups: { messageId: string; items: ReconcileItem[] }[], max = RECONCILE_BATCH): { messageIds: string[]; items: ReconcileItem[] }[] {
+export function packBatches(groups: { messageId: string; items: ReconcileItem[] }[], max = RECONCILE_BATCH, maxBytes = RECONCILE_MAX_BYTES): { messageIds: string[]; items: ReconcileItem[] }[] {
   const out: { messageIds: string[]; items: ReconcileItem[] }[] = [];
   let cur: { messageIds: string[]; items: ReconcileItem[] } = { messageIds: [], items: [] };
+  let bytes = 0;
+  const size = (items: ReconcileItem[]) => new TextEncoder().encode(JSON.stringify(items)).length;
   const flush = () => {
     if (cur.items.length) out.push(cur);
     cur = { messageIds: [], items: [] };
+    bytes = 0;
   };
+  // A message too big on its own still goes, with only the fields that identify it.
+  const fit = (items: ReconcileItem[]) =>
+    size(items) + 20 <= maxBytes ? items : items.map(({ token, sentAt, internetMessageId }) => ({ token, ...(sentAt ? { sentAt } : {}), ...(internetMessageId ? { internetMessageId } : {}) }));
+  groups = groups.map((g) => ({ ...g, items: fit(g.items) }));
   for (const g of groups) {
     if (!g.items.length) continue;
     if (g.items.length > max) {
@@ -284,7 +299,9 @@ export function packBatches(groups: { messageId: string; items: ReconcileItem[] 
       }
       continue;
     }
-    if (cur.items.length + g.items.length > max) flush();
+    const add = size(g.items);
+    if (cur.items.length + g.items.length > max || (cur.items.length && bytes + add + 20 > maxBytes)) flush();
+    bytes += add;
     cur.items.push(...g.items);
     cur.messageIds.push(g.messageId);
   }

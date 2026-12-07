@@ -415,7 +415,7 @@ async function performCheck(): Promise<EmailTrackingState> {
     for (let page = 0; page < (catchingUp ? CATCH_UP_MAX_PAGES : MAX_PAGES); page++) {
       const after = data.cursor ?? 0;
       const raw = await call(key, apiBase, `/feed?after=${after}&limit=${limit}`);
-      if (gen !== generation) return emit(); // connected or disconnected meanwhile: this read is stale
+      if (gen !== generation) { schedule(); return emit(); } // connected or disconnected meanwhile: this read is stale; keep polling for the new key
       const feed = parseFeed(raw, after);
       if (!catchingUp) {
         const r = foldFeed(data.alerts, feed.events, now, canPop);
@@ -431,7 +431,7 @@ async function performCheck(): Promise<EmailTrackingState> {
       }
     }
   } catch (err) {
-    if (gen !== generation) return emit();
+    if (gen !== generation) { schedule(); return emit(); }
     error = err;
   }
   data.alerts = pruneAlerts(data.alerts, now);
@@ -480,8 +480,8 @@ async function performReconcile(): Promise<void> {
         await call(key, apiBase, "/reconcile", { items: batch.items });
       } catch (err) {
         const status = statusOf(err);
-        // Refused as a bad request: sending it again won't help. Anything else is retried next time.
-        if (status < 400 || status >= 500 || status === 401 || status === 408 || status === 429) throw err;
+        // Refused as a bad request: sending it again won't help. Anything else (too large included) is retried next time.
+        if (status < 400 || status >= 500 || status === 401 || status === 408 || status === 413 || status === 429) throw err;
       }
       if (gen !== generation) return;
       data.reconciled = rememberIds(data.reconciled, batch.messageIds, RECONCILED_CAP);
