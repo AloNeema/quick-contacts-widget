@@ -20,10 +20,11 @@ describe("Graph-to-Classic-Outlook message IDs", () => {
   it.runIf(process.platform === "win32")("parses the Outlook helper in Windows PowerShell without running it", () => {
     const parser = "$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$tokens, [ref]$errors); if ($errors.Count) { $errors | ForEach-Object { Write-Output $_.Message }; exit 1 }; exit 0";
     const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", parser], {
-      input: OUTLOOK_DESKTOP_SCRIPT, encoding: "utf8", windowsHide: true, timeout: 15000,
+      input: OUTLOOK_DESKTOP_SCRIPT, encoding: "utf8", windowsHide: true, timeout: 60000,
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    // A cold Windows PowerShell start on a CI runner can take over vitest's 5 s default; allow the spawn's own 15 s.
-  }, 20000);
+    // A cold Windows PowerShell start on a CI runner can take well over 15 s (it did on 2026-12-08 and
+    // failed the release build); allow a minute.
+  }, 70000);
 });
