@@ -315,3 +315,18 @@ export function rememberIds(list: string[], ids: string[], cap: number): string[
   const add = new Set(ids);
   return [...list.filter((id) => !add.has(id)), ...add].slice(-cap);
 }
+
+/**
+ * The client to act on for an email open: the first To recipient you have as a contact, else any
+ * recipient (cc, then bcc). One with a phone number wins among those. Never a guess by name.
+ */
+export function openRecipientContact<C extends { email?: string; phone?: string; mobilePhone?: string }>(recipients: TrackRecipient[], contacts: C[]): C | undefined {
+  const byEmail = new Map<string, C>();
+  for (const c of contacts) if (c.email) byEmail.set(c.email.trim().toLowerCase(), c);
+  const order = { to: 0, cc: 1, bcc: 2 } as const;
+  const matched = [...recipients]
+    .sort((a, b) => order[a.kind] - order[b.kind])
+    .map((r) => byEmail.get(r.address.trim().toLowerCase()))
+    .filter((c): c is C => Boolean(c));
+  return matched.find((c) => c.phone || c.mobilePhone) ?? matched[0];
+}
