@@ -6,13 +6,18 @@
 import { app } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { extractMentionTodos, mergeTodos, type ChatterTodo, type ConnectFeedElement } from "@shared/chatterTodo";
+import { extractMentionTodos, mergeTodos, type ChatterTodo, type ConnectComment, type ConnectFeedElement } from "@shared/chatterTodo";
 import type { TodoItem, TodosState } from "@shared/types";
 import { getState } from "./store";
 import { isSalesforceSignedIn, salesforceInstanceUrl, sfRequest, soql } from "./salesforce";
 
 const REFRESH_MS = 5 * 60 * 1000;
 const PAGE = 50;
+/** How far back each feed is read (pages of 50), so a busy feed doesn't push your tags off the first page. */
+const FEED_PAGES = 4;
+const FEED_DAYS = 30;
+/** Threads whose replies are read in full in one check (feeds include only the newest few replies). */
+const MAX_THREADS = 40;
 
 interface Saved {
   items: ChatterTodo[];
@@ -73,15 +78,54 @@ function emit(): TodosState {
   return s;
 }
 
-/** A feed page, or nothing if this org or API version doesn't offer that feed. */
-async function feedPage(feed: string): Promise<ConnectFeedElement[]> {
+type CommentPage = { items?: ConnectComment[] | null; total?: number };
+
+/** Connect returns next pages as a full path; sfRequest wants the part after /services/data/<version>. */
+const pagePath = (url: string) => url.replace(/^.*?\/services\/data\/v[\d.]+/, "");
+
+/**
+ * One feed, newest first, back FEED_DAYS or FEED_PAGES pages. `null` when this org or API version
+ * doesn't offer the feed (or reading it failed), so the caller can say so instead of showing nothing.
+ */
+async function readFeed(feed: string, since: string): Promise<ConnectFeedElement[] | null> {
+  const out: ConnectFeedElement[] = [];
+  let next: string | null = `/chatter/feeds/${feed}/me/feed-elements?pageSize=${PAGE}`;
   try {
-    const page = await sfRequest<{ elements?: ConnectFeedElement[] }>(`/chatter/feeds/${feed}/me/feed-elements?pageSize=${PAGE}`);
-    return page.elements ?? [];
+    for (let i = 0; i < FEED_PAGES && next; i++) {
+      const page: { elements?: ConnectFeedElement[]; nextPageUrl?: string | null } = await sfRequest(next);
+      const elements = page.elements ?? [];
+      out.push(...elements);
+      const oldest = elements.at(-1)?.createdDate ?? "";
+      next = page.nextPageUrl && oldest >= since ? pagePath(page.nextPageUrl) : null;
+    }
+    return out;
   } catch (err) {
-    console.warn(`Chatter ${feed} feed unavailable`, err);
-    return [];
+    console.warn(`Chatter ${feed} feed unavailable`, err instanceof Error ? err.message : err);
+    return out.length ? out : null;
   }
+}
+
+/**
+ * Feeds carry only a thread's newest few replies, so a tag in an older reply on a busy deal thread was
+ * never seen. Read the full reply list of threads that have more replies than the feed showed.
+ */
+async function withAllReplies(elements: ConnectFeedElement[]): Promise<ConnectFeedElement[]> {
+  const truncated = elements.filter((el) => {
+    const page = el.capabilities?.comments?.page;
+    return (page?.total ?? 0) > (page?.items?.length ?? 0);
+  });
+  const full = new Map<string, CommentPage>();
+  for (const el of truncated.slice(0, MAX_THREADS)) {
+    try {
+      const page = await sfRequest<CommentPage>(
+        `/chatter/feed-elements/${encodeURIComponent(el.id)}/capabilities/comments/items?pageSize=100`,
+      );
+      full.set(el.id, { items: page.items ?? [], total: page.total });
+    } catch (err) {
+      console.warn("Chatter replies unavailable for a thread", err instanceof Error ? err.message : err);
+    }
+  }
+  return elements.map((el) => (full.has(el.id) ? { ...el, capabilities: { ...el.capabilities, comments: { page: full.get(el.id) } } } : el));
 }
 
 export async function refreshTodos(): Promise<TodosState> {
@@ -93,7 +137,11 @@ export async function refreshTodos(): Promise<TodosState> {
   try {
     myId ??= (await sfRequest<{ id: string }>("/chatter/users/me")).id;
     // "To me" holds threads that mention you; the news feed also carries @mentions. Use both.
-    const elements = [...(await feedPage("to")), ...(await feedPage("news"))];
+    const since = new Date(Date.now() - FEED_DAYS * 86_400_000).toISOString();
+    const [to, news] = [await readFeed("to", since), await readFeed("news", since)];
+    if (!to && !news) throw new Error("Couldn't read your Chatter feeds. Check that Chatter is on for your Salesforce user.");
+    const byId = new Map([...(to ?? []), ...(news ?? [])].map((el) => [el.id, el]));
+    const elements = await withAllReplies([...byId.values()]);
     const latest = extractMentionTodos(elements, myId, salesforceInstanceUrl() ?? "");
     data.items = mergeTodos(data.items, latest, Date.now());
     const known = new Set(data.items.map((t) => t.id));
