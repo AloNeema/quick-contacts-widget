@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { callCopiesNumber, textCopiesNumber } from "@shared/dialer";
-import { Briefcase, CalendarClock, Copy, ExternalLink, Loader2, Mail, MessageSquare, Phone, StickyNote, Video } from "lucide-react";
+import { Briefcase, CalendarClock, Copy, ExternalLink, Loader2, Mail, MessageSquare, Pencil, Phone, StickyNote, Video } from "lucide-react";
+import { QuickEdit } from "./QuickEdit";
 import type { Contact, ContactContext, SalesforceDeals } from "@shared/types";
 import { fmtMoney } from "./ContactRow";
 import { relativeTime } from "@shared/merge";
@@ -45,6 +46,7 @@ export function ContactDetails({ contact }: { contact: Contact }) {
     };
   }, [contact.id, sfId, sfSignedIn]);
   const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -80,7 +82,12 @@ export function ContactDetails({ contact }: { contact: Contact }) {
             <Mail className="h-3 w-3" /> Email
           </button>
         ) : null}
+        <button type="button" className="fu-btn" aria-expanded={editing} onClick={() => setEditing((e) => !e)} title="Add a cell number, change the email or note">
+          <Pencil className="h-3 w-3" /> Edit
+        </button>
       </div>
+
+      {editing ? <QuickEdit contact={contact} onDone={() => setEditing(false)} /> : null}
 
       {contact.phone ? <div className="flex gap-2 text-muted-foreground"><span>Office</span><CopyField value={contact.phone} label={formatPhoneForDisplay(contact.phone)} /></div> : null}
       {contact.mobilePhone ? <div className="flex gap-2 text-muted-foreground"><span>Cell</span><CopyField value={contact.mobilePhone} label={formatPhoneForDisplay(contact.mobilePhone)} /></div> : null}
