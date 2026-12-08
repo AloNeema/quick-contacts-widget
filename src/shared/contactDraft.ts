@@ -1,10 +1,11 @@
 import type { Contact } from "./types";
 import { hueForName } from "./merge";
-import { normalizeEmail, normalizeUsPhone } from "./phone";
+import { normalizeEmail, normalizeUsPhone, noteWithExtension } from "./phone";
 
 /**
  * Validate and tidy a contact being added or edited by hand (the full form and the widget's
- * quick add share this). Phones arrive as typed text; they must be 10-digit US numbers.
+ * quick add share this). Phones arrive as typed text; they must be 10-digit US numbers, and an
+ * extension ("x204") is kept in the note.
  */
 export function finalizeContactDraft(
   draft: Contact,
@@ -30,7 +31,7 @@ export function finalizeContactDraft(
       linkedinUrl: draft.linkedinUrl?.trim() || undefined,
       website: draft.website?.trim() || undefined,
       group: draft.group?.trim() || undefined,
-      notes: draft.notes?.trim() || undefined,
+      notes: noteWithExtension(noteWithExtension(draft.notes?.trim() || undefined, "Office", phoneText), "Cell", mobileText),
       phone: phone || undefined,
       mobilePhone: mobilePhone || undefined,
       email: email || undefined,

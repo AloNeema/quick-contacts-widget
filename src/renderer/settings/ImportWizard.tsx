@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, FileSpreadsheet, Upload } from "lucide-react";
 import type { ImportFile, ImportField, MergeSummary } from "@shared/types";
 import { buildIncomingContacts, guessHeaderMapping, IMPORT_FIELD_LABELS, mappingHasRequiredFields } from "@shared/importMapping";
+import { contactsRemovedByImport } from "@shared/merge";
 import { Button } from "@renderer/components/ui/button";
 import { Label } from "@renderer/components/ui/label";
 import { Switch } from "@renderer/components/ui/switch";
@@ -52,21 +53,26 @@ export function ImportWizard({ onDone }: { onDone: () => void }) {
 
   const preview = useMemo(() => (file ? buildIncomingContacts(dataRows, mapping) : null), [file, dataRows, mapping]);
   const ready = mappingHasRequiredFields(mapping) && (preview?.contacts.length ?? 0) > 0;
+  /** Who "remove contacts that aren't in this file" would delete, shown before anything happens. */
+  const toRemove = useMemo(() => (removeMissing && preview ? contactsRemovedByImport(existing, preview.contacts) : []), [removeMissing, preview, existing]);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const header = file && hadHeader ? file.sheets[sheetIdx].rows[0] : null;
   const sampleRows = dataRows.slice(0, 4);
 
   const apply = async () => {
     if (!preview) return;
+    if (toRemove.length && !confirmRemove) return setConfirmRemove(true);
     setBusy(true);
     try {
       const r = await window.contacts.applyImport(preview.contacts, { removeMissing });
       setContacts(r.contacts);
       setResult(r.summary);
-      showToast(`Imported: ${r.summary.added} new, ${r.summary.updated} updated`);
+      showToast(`Imported: ${r.summary.added} new, ${r.summary.updated} updated${r.summary.removed ? `, ${r.summary.removed} removed (a backup was saved first)` : ""}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Import failed", "error");
     } finally {
       setBusy(false);
+      setConfirmRemove(false);
     }
   };
 
@@ -174,12 +180,26 @@ export function ImportWizard({ onDone }: { onDone: () => void }) {
                 {existing.length ? ` You have ${existing.length} today.` : ""}
               </p>
               <label className="mt-3 flex items-center gap-2 text-xs">
-                <Switch checked={removeMissing} onCheckedChange={setRemoveMissing} />
-                Remove contacts that aren't in this file
+                <Switch
+                  checked={removeMissing}
+                  onCheckedChange={(v) => {
+                    setRemoveMissing(v);
+                    setConfirmRemove(false);
+                  }}
+                />
+                Remove contacts that aren&apos;t in this file
               </label>
+              {removeMissing ? (
+                <p className={toRemove.length ? "mt-1.5 text-xs text-destructive" : "mt-1.5 text-xs text-muted-foreground"}>
+                  {toRemove.length
+                    ? `This deletes ${toRemove.length} contact${toRemove.length === 1 ? "" : "s"}: ${toRemove.slice(0, 5).map((c) => c.name).join(", ")}${toRemove.length > 5 ? ` and ${toRemove.length - 5} more` : ""}. A backup is saved first.`
+                    : "Nobody would be removed."}{" "}
+                  Pinned, team-list and Salesforce or Microsoft 365 contacts are always kept.
+                </p>
+              ) : null}
             </div>
-            <Button size="lg" onClick={() => void apply()} disabled={!ready || busy}>
-              Import {preview?.contacts.length ?? 0} contacts
+            <Button size="lg" variant={confirmRemove ? "destructive" : "default"} onClick={() => void apply()} disabled={!ready || busy}>
+              {confirmRemove ? `Yes, import and delete ${toRemove.length}` : `Import ${preview?.contacts.length ?? 0} contacts`}
             </Button>
           </section>
         </>

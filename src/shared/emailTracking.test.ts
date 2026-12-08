@@ -7,6 +7,7 @@ import {
   isTrackingKey,
   openDetails,
   openPlace,
+  openRecipientContact,
   packBatches,
   recipientsLabel,
   reconcileGroups,
@@ -237,4 +238,16 @@ describe("Sent Items reconcile", () => {
 it("keeps alert records generic enough for the shared dismiss helper", () => {
   const records: EmailOpenRecord[] = foldFeed([], [open()], NOW).records;
   expect(dismissAlerts(records, [], NOW)[0].dismissedAt).toBe(new Date(NOW).toISOString());
+});
+
+describe("who to call about an email open", () => {
+  const c = (id: string, email: string, phone?: string) => ({ id, email, phone });
+  it("picks a To recipient you have, preferring one with a phone; never guesses", () => {
+    const contacts = [c("ops", "ops@brightpath.com"), c("dana", "Dana@BrightPath.com", "+15125550100"), c("rob", "rob@kessler.io", "+15125550101")];
+    const to = (address: string, kind: "to" | "cc" | "bcc" = "to") => ({ address, kind });
+    expect(openRecipientContact([to("dana@brightpath.com"), to("rob@kessler.io", "cc")], contacts)?.id).toBe("dana");
+    expect(openRecipientContact([to("rob@kessler.io", "cc"), to("ops@brightpath.com")], contacts)?.id).toBe("rob"); // the To match has no phone
+    expect(openRecipientContact([to("ops@brightpath.com")], contacts)?.id).toBe("ops");
+    expect(openRecipientContact([to("stranger@else.com")], contacts)).toBeUndefined();
+  });
 });
