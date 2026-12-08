@@ -68,6 +68,16 @@ describe("buildIncomingContacts", () => {
       expect.objectContaining({ name: "John Roe", phone: undefined, mobilePhone: "+12025550103" }),
     ]);
   });
+  it("keeps a row whose only number has an extension, with the extension in the note", () => {
+    const rows = [
+      ["Name", "Office Phone", "Notes"],
+      ["Ann Lee", "(202) 555-0101 x204", "Everest rep"],
+    ];
+    const { mapping, dataRows } = guessHeaderMapping(rows);
+    const result = buildIncomingContacts(dataRows, mapping);
+    expect(result.skipped).toBe(0);
+    expect(result.contacts).toEqual([expect.objectContaining({ name: "Ann Lee", phone: "+12025550101", notes: "Everest rep\nOffice ext. 204" })]);
+  });
   it("normalizes names, emails and phones and skips rows without a key", () => {
     const mapping = ["firstName", "lastName", "email", "phone", "title"] as const;
     const rows = [

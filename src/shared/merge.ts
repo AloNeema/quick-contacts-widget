@@ -133,10 +133,26 @@ export function mergeContacts(
 
   let contacts = result;
   if (options.removeMissing) {
-    contacts = result.filter((c) => touched.has(c.id));
+    contacts = result.filter((c) => touched.has(c.id) || keptOnRemove(c));
     summary.removed = result.length - contacts.length;
   }
   return { contacts: normalizeOrder(contacts), summary, touchedIds: touched };
+}
+
+/**
+ * "Remove contacts that aren't in this file" never removes these: pinned contacts, people from the
+ * team list, and contacts linked to Salesforce or Microsoft 365 (a sync would only bring them back
+ * without their photo, pin and notes).
+ */
+export function keptOnRemove(c: Contact): boolean {
+  return c.pinned || Boolean(c.team) || Boolean(c.sf) || Boolean(c.m365);
+}
+
+/** The contacts an import with "remove missing" would delete: none of the protected ones. */
+export function contactsRemovedByImport(existing: Contact[], incoming: IncomingContact[]): Contact[] {
+  const { contacts } = mergeContacts(existing, incoming, { removeMissing: true });
+  const keep = new Set(contacts.map((c) => c.id));
+  return existing.filter((c) => !keep.has(c.id));
 }
 
 /** Pinned first, then by order; re-number order 0..n-1. */

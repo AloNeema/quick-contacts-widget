@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySyncChanges, createContact, filterContacts, hueForName, initialsOf, mergeContacts, moveContact, normalizeOrder, recentContacts, recordContactUse, groupsOf, relativeTime, sortContacts } from "./merge";
+import { applySyncChanges, contactsRemovedByImport, createContact, filterContacts, hueForName, initialsOf, mergeContacts, moveContact, normalizeOrder, recentContacts, recordContactUse, groupsOf, relativeTime, sortContacts } from "./merge";
 import type { Contact } from "./types";
 
 const NOW = "2026-10-02T00:00:00.000Z";
@@ -51,6 +51,20 @@ describe("mergeContacts", () => {
     const r = mergeContacts([a, b], [{ name: "A", email: "a@x.com" }], { removeMissing: true });
     expect(r.contacts.map((c) => c.name)).toEqual(["A"]);
     expect(r.summary.removed).toBe(1);
+  });
+  it("never removes pinned, team-list or Salesforce / Microsoft 365 contacts", () => {
+    const keep = [
+      mk({ name: "Pinned", email: "p@x.com", pinned: true }, 0),
+      mk({ name: "Team", email: "t@x.com", team: "added" }, 1),
+      mk({ name: "Linked", email: "l@x.com", sf: { kind: "contact", id: "003A", syncedAt: NOW } }, 2),
+      mk({ name: "Outlook", email: "o@x.com", m365: { kind: "contact", id: "m1", syncedAt: NOW } }, 3),
+    ];
+    const gone = mk({ name: "Plain", email: "plain@x.com" }, 4);
+    const incoming = [{ name: "New", email: "new@x.com" }];
+    const r = mergeContacts([...keep, gone], incoming, { removeMissing: true });
+    expect(r.contacts.map((c) => c.name).sort()).toEqual(["Linked", "New", "Outlook", "Pinned", "Team"]);
+    expect(r.summary.removed).toBe(1);
+    expect(contactsRemovedByImport([...keep, gone], incoming).map((c) => c.name)).toEqual(["Plain"]);
   });
 });
 

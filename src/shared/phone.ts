@@ -10,9 +10,21 @@ export function preferredPhone(contact: Pick<Contact, "phone" | "mobilePhone" | 
   return undefined;
 }
 
-/** Normalize a US phone to E.164 (+1XXXXXXXXXX). Returns "" if not 10/11 digits. */
+const EXTENSION = /\s*(?:,|;|#|\bx\.?|\bext\.?|\bextension)\s*(\d{1,6})\s*$/i;
+
+/** "(555) 123-4567 x204" -> { number: "(555) 123-4567", ext: "204" }. No extension: ext is undefined. */
+export function splitExtension(raw: string | undefined | null): { number: string; ext?: string } {
+  const text = (raw || "").trim();
+  const m = EXTENSION.exec(text);
+  return m ? { number: text.slice(0, m.index).trim(), ext: m[1] } : { number: text };
+}
+
+/**
+ * Normalize a US phone to E.164 (+1XXXXXXXXXX). An extension ("x204", "ext. 204") is set aside (see
+ * splitExtension) rather than making the number unreadable. Returns "" if not 10/11 digits.
+ */
 export function normalizeUsPhone(raw: string | undefined | null): string {
-  const digits = (raw || "").replace(/\D/g, "");
+  const digits = splitExtension(raw).number.replace(/\D/g, "");
   if (digits.length === 10) return `+1${digits}`;
   if (digits.length === 11 && digits.startsWith("1")) return `+${digits}`;
   return "";
@@ -33,4 +45,12 @@ export function formatPhoneForDisplay(e164: string | undefined | null): string {
 export function normalizeEmail(raw: string | undefined | null): string {
   const v = (raw || "").trim().toLowerCase();
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? v : "";
+}
+
+/** Keep a number's extension in the contact's note ("Office ext. 204"), once. */
+export function noteWithExtension(notes: string | undefined, label: "Office" | "Cell", raw: string | undefined | null): string | undefined {
+  const { ext } = splitExtension(raw);
+  const line = ext ? `${label} ext. ${ext}` : "";
+  if (!line || (notes ?? "").includes(line)) return notes || undefined;
+  return [notes?.trim(), line].filter(Boolean).join("\n");
 }

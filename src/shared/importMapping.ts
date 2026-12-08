@@ -4,7 +4,7 @@
  * list: name / title / company / email / phone / LinkedIn / photo URL.
  */
 import type { ImportField, IncomingContact } from "./types";
-import { normalizeEmail, normalizeUsPhone } from "./phone";
+import { normalizeEmail, normalizeUsPhone, noteWithExtension } from "./phone";
 
 export const IMPORT_FIELD_LABELS: Record<ImportField, string> = {
   name: "Full name",
@@ -204,7 +204,7 @@ export function buildIncomingContacts(dataRows: string[][], mapping: ImportField
       photoUrl: URL_RE.test(photoUrl) ? photoUrl : undefined,
       website: cell(row, iWebsite) || undefined,
       group: cell(row, iGroup) || undefined,
-      notes: cell(row, iNotes) || undefined,
+      notes: noteWithExtension(noteWithExtension(cell(row, iNotes) || undefined, "Office", cell(row, iPhone)), "Cell", cell(row, iMobile)),
     });
   }
   return { contacts, skipped };

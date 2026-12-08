@@ -8,6 +8,7 @@ import { IPC } from "@shared/ipc";
 import { buildLinkedinUri, buildMailtoUri } from "@shared/dialer";
 import { dispatchDial } from "./dial";
 import { backupAction, backupStatus } from "./backupActions";
+import { backupDirectory, captureSetup, writeBackup } from "./backup";
 import { mergeContacts, moveContactTo, recordContactUse } from "@shared/merge";
 import type { Contact, IncomingContact, MergeOptions, Settings } from "@shared/types";
 import { contactSchema, getState, patchSettings, setContacts, settingsPatchSchema } from "./store";
@@ -253,6 +254,12 @@ export function registerIpc(): void {
     const options = z.object({ removeMissing: z.boolean() }).parse(rawOptions) as MergeOptions;
     const before = getState().contacts;
     const { contacts, summary } = mergeContacts(before, incoming, options);
+    if (options.removeMissing && summary.removed) {
+      // A checkpoint right before contacts are deleted, whatever day the last one was taken.
+      const folder = backupDirectory(app.getPath("userData"));
+      await fs.mkdir(folder, { recursive: true });
+      await writeBackup(path.join(folder, `before-import-${Date.now()}.json`), await captureSetup(app.getPath("userData"), app.getVersion(), getState()));
+    }
     if (options.removeMissing) {
       const keep = new Set(contacts.map((c) => c.id));
       for (const c of before) if (!keep.has(c.id)) await deletePhotoForContact(c);
